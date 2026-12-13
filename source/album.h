@@ -17,7 +17,12 @@ struct Album {
         wchar_t path[32768]{};
         DWORD size=GetModuleFileNameW(nullptr,path,DWORD(std::size(path)));
         if(!size || size>=std::size(path))return {};
-        return std::filesystem::path(path).parent_path()/L"Soundtrack";
+        auto root=std::filesystem::path(path).parent_path();
+#ifdef PVZ_JOINED
+        if(!std::filesystem::exists(root/L"Soundtrack"/L"Soundtrack.m3u8"))
+            return root.parent_path().parent_path()/L"build"/L"Release"/L"Soundtrack";
+#endif
+        return root/L"Soundtrack";
     }
     explicit Album(const std::filesystem::path& root=location()){
         if(root.empty())return;
@@ -44,6 +49,22 @@ struct Album {
             songs.push_back({root/name,name.substr(3,slash-3),name.substr(slash+4,name.size()-slash-8),duration});
             duration=0;
         }
+#ifdef PVZ_JOINED
+        static constexpr const wchar_t* extra[][2]={
+            {L"title",L"Main Menu"},{L"space",L"Worlds"},{L"tutorial",L"Player's House"},
+            {L"egypt",L"Ancient Egypt"},{L"pirate",L"Pirate Seas"},{L"pirateFlag",L"Pirate Seas - Wave"},
+            {L"pirateFinal",L"Pirate Seas - Finale"},{L"cowboy",L"Wild West"},
+            {L"iceage",L"Frostbite Caves"},{L"lostcity",L"Lost City"},{L"future",L"Far Future"},
+            {L"dark",L"Dark Ages"},{L"eighties",L"Neon Mixtape Tour"},{L"dino",L"Jurassic Marsh"},
+            {L"beach",L"Big Wave Beach"},{L"modern",L"Modern Day"}};
+        for(auto& track:extra){
+            auto path=std::filesystem::path(L"content")/(std::wstring(track[0])+L".wav");
+            std::ifstream stream(path,std::ios::binary);
+            DWORD rate=0;
+            if(stream.seekg(28).read(reinterpret_cast<char*>(&rate),4) && rate)
+                songs.push_back({path,L"13.6.3",track[1],int(std::filesystem::file_size(path)/rate)});
+        }
+#endif
     }
     int pages() const {return (int(songs.size())+rows-1)/rows;}
     static std::wstring stamp(int t){

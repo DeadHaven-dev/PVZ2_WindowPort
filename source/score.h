@@ -35,6 +35,16 @@ private:
         // Source sync types in this bank are grid (1), bar (2) or next
         // marker (4). The selection playlist is three short clips and a
         // longer ending. Returning to the map cancels any pending switch.
+        if(from==seaA || from==seaB || from==seaASelect || from==seaBSelect){
+            bool a=from==seaA || from==seaASelect;
+            if(to==(a?seaA:seaB) || to==(a?seaAWin:seaBWin) || to==seaMiniLoss){
+                double wait=untilBeat(elapsed,a?seaAGrid:seaBGrid);
+                // Keep the preview switch inside the countdown and the
+                // victory phrase ahead of the earliest possible pickup.
+                if(wait>1.)wait=untilBeat(elapsed,a?seaABeat:seaBBeat);
+                return {wait,a?seaAFade:seaBFade,3};
+            }
+        }
         if(from==deckChoose && to==deckBattle)
             return {untilBeat(elapsed,deckChooseGrid),deckStartFade,deckStartCurve};
         if(from==deckBattle || from==deckHuge || from==deckFinal){

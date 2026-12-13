@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 #include "pyramid_board.h"
+#include "adventure_progress.h"
 
 // Avoid a one-frame slip when accumulated 1/60 s steps land just short
 // of a 30 Hz PAM boundary. Collision, animation and jaw sounds share this clock.
@@ -33,6 +34,7 @@ enum class Cue { ready, set, startPlant, shot, splat, coneHit, bucketHit, bite, 
     dissolve, gate, deny, mapPrize, mapVoice, mapLevel, optionsDown, optionsUp, tabDown, tabUp,
     backTab, rockDown, rockUp, foodDrop, foodPick, foodArm, foodOff, foodFail, foodApply, foodBuy,
     rapidFire, bloom, fortify, cloneMines, cabbageVolley, lob, lobImpact, volleyImpact, sandWarning, sandRumble, crumble, panelHit, panelBreak, powerOn, powerOff, pinch, sweep, zap, freezeOne, freezeBoard, scorch, bagDrop, bagOpen, boneCharge, boneThrow, tombRise, cardFlip, cardSuccess, shellHit, shellBreak, bonk, uppercut, flurry, flurryHit, cannon, cannonHit, specialDrop, noteOpen, beltArrive, pyramid, discAttack, discHit, discPower, discEnd, gateDown, gateUp, gateOpen, starAward, starSpin, jewelSpawn, jewelGround, jewelGet, keyGround, keyGet, busterBite, doubleBloom, kernelStart, kernelFood, kernelLand, melonStart, melonFood, melonLand, goalMiss, goalFlash, goalMet, moldWin, starPurchaseDown, starPurchaseUp, starGateUp, bookDown, bookUp, bookCloseDown, bookCloseUp, bookPlant, bookZombie, bookUpgrade, bookSelect,
+    cheerShort, cheerShout, cheerShout2, cheerCrazy,
     doomReveal, doomFlip, doomReverse, doomSlide, doomSlideBack, doomSelect, doomAcceptDown, doomAcceptUp,
     doomStartDown, doomStartUp, doomQuitDown, doomQuitUp, doomNextDown, doomNextUp, doomCashDown, doomCashUp };
 enum class TutorialChoice { undecided, play, skip };
@@ -44,6 +46,16 @@ struct Profile { int cleared=0; bool music=true,effects=true; int coins=0; Tutor
     PyramidRun run{};
     int pirateCleared=0;
     int pirateKeys=0;
+    bool gardenUpgrades=true;
+    bool assist=false;
+    std::array<int,3> cannonBest{};
+    adventure::Progress adventure{};
+    bool medal(int index) const {
+        return index>=0 && index<int(cannonBest.size()) && cannonBest[index]>=gameData::courses[index+1].target;
+    }
+    bool shovelBonus() const {return gardenUpgrades && medal(2);}
+    bool extraSun() const {return gardenUpgrades && prize(4);}
+    bool extraFood() const {return gardenUpgrades && prize(3);}
     bool operator==(const Profile&) const = default;
     int progress() const {return std::max(mapUnlocked?1:0,egyptCleared);}
     int storyPlants() const {
@@ -67,10 +79,11 @@ struct Profile { int cleared=0; bool music=true,effects=true; int coins=0; Tutor
         return total;
     }
     int starCount() const {return storyStars()+std::popcount(unsigned(sideStars));}
-    // A gate spends the available balance once. Earned stars on the map
-    // and the next challenge tier depend only on completed objectives.
-    int balance() const {return starCount()-(pirateUnlocked?gameData::worlds[1].cost:0);}
-    bool canCross() const {return !pirateUnlocked && progress()>=11 && balance()>=gameData::worlds[1].cost;}
+    // The guaranteed stars on Days 5, 8 and 11 pay for the voyage.
+    // Recalculate older gardens from earned stars so nobody pays twice.
+    static constexpr int passageCost=3;
+    int balance() const {return starCount()-(pirateUnlocked?passageCost:0);}
+    bool canCross() const {return !pirateUnlocked && progress()>=11 && balance()>=passageCost;}
     // First clears live in the profile already. Derive the awards so an
     // older garden gets full credit, and two open windows can't pay twice.
     static constexpr int gateDay[]={3,6,7,8,9};
@@ -95,6 +108,7 @@ struct Plant {
     double boost=-1, shield=0, fading=0;
     int released=0,target=-1,swing=0;
     double idleStart=0;
+    int sunSpent=0;
     bool lobber() const {return kind==Kind::cabbage || kind==Kind::kernel || kind==Kind::melon;}
     // Pult attacks finish at the loaded pose that starts the idle clip.
     // Keep the local clock independent of level time and the tile index.
@@ -256,15 +270,28 @@ struct Game {
     // egypt() historically denotes all adventure boards with the extended rules.
     bool egypt() const {return stage>=4;}
     static constexpr int pirateStage=29;
-    static constexpr int pirateCount=int(std::size(gameData::deckDays));
+    static constexpr int pirateCount=10, cannonStage=pirateStage+pirateCount;
+    static_assert(std::size(gameData::deckDays)==pirateCount+std::size(gameData::courses)-1);
     int pirateIndex() const {return stage-pirateStage;}
-    bool pirateDay() const {return pirateIndex()>=0 && pirateIndex()<pirateCount;}
+    bool pirateDay() const {return pirateIndex()>=0 && pirateIndex()<int(std::size(gameData::deckDays));}
+    int cannonIndex() const {return stage-cannonStage;}
+    bool cannonChallenge() const {return stage>=cannonStage && pirateDay();}
+    int courseIndex() const {return cannonChallenge()?cannonIndex()+1:0;}
+    const gameData::Course& course() const {return gameData::courses[courseIndex()];}
+    bool newRecord=false;
+    void recordScore(){
+        if(!cannonChallenge())return;
+        auto& best=profile.cannonBest[cannonIndex()];
+        newRecord=galleryScore>best;
+        best=std::max(best,galleryScore);
+    }
     const gameData::DeckDay& voyage() const {return gameData::deckDays[pirateIndex()];}
     int deckReward() const {return voyage().reward;}
-    bool shootingGallery() const {return stage==pirateStage+4;}
+    bool shootingGallery() const {return stage==pirateStage+4 || cannonChallenge();}
+    bool cannonLesson() const {return stage==pirateStage+4 && !deckReplay;}
     bool seaFinale() const {return stage==pirateStage+9;}
     bool noteDay() const {return stage==13 || stage==pirateStage+8;}
-    bool deckReplay=false;
+    bool deckReplay=false,deckPractice=false;
     bool plank(int row) const {return pirateDay() && (voyage().mask&(1<<row))!=0;}
     int musicMode() const {
         return pirateDay()?voyage().music:stage>=4 && stage<=sideLimit?gameData::egyptMusicMode[stage-4]:0;
@@ -278,7 +305,7 @@ struct Game {
     // the save already includes this win.
     bool repeatEgypt=false,clearKeyAward=false;
     bool hasFood() const {return (stage>=5 || (repeatEgypt && profile.progress()>=2)) && !noPackets();}
-    bool foodShop() const {return hasFood() && (stage>=6 || (repeatEgypt && profile.progress()>=3));}
+    bool foodShop() const {return !deckPractice && profile.assist && hasFood() && (stage>=6 || (repeatEgypt && profile.progress()>=3));}
     int sunValue() const {return hasFood()?gameData::originalSun:pickupSun;}
     std::wstring levelName() const {if(pirateDay())return voyage().name;if(pyramidDay())return pyramidText(gameData::doomTextEgyptLevelName);if(standDay())return gameData::standNames[stage-25];if(extraMemory())return gameData::matchNames[stage-22];if(presetDay())return gameData::presetNames[stage-19];if(protectDay())return gameData::protectNames[protectIndex()];if(delivery())return gameData::deliveryText[0];return std::wstring(gameData::egyptDayPrefix)+std::to_wstring(stage-3);}
     static const gameData::Seed& seed(int i){return i<4?gameData::seeds[i]:i<int(Kind::snap)?gameData::newSeeds[i-4]:gameData::deckSeeds[i-int(Kind::snap)];}
@@ -294,6 +321,7 @@ struct Game {
     bool firstMap=false,firstAlmanac=false,almanacTalk=false,newPath=false;
     int mapLine=-1;
     double mapRevealAt=-1,gateActivatedAt=-1;
+    bool harbor=false;
     static constexpr double pathDuration=.10*std::size(gameData::firstPath);
     void enterMap(){
         scene=Scene::map;time=0;paused=false;fast=false;selected=Kind::none;
@@ -329,6 +357,8 @@ struct Game {
     }
     bool canVisitEgypt() const {return profile.cleared==4 || profile.choice==TutorialChoice::skip || profile.mapUnlocked;}
     bool available(int day) const {
+        if(day>=cannonStage && day<cannonStage+int(profile.cannonBest.size()))
+            return profile.pirateUnlocked && profile.pirateCleared>=5 && (day==cannonStage || profile.medal(day-cannonStage-1));
         if(day>=pirateStage && day<pirateStage+pirateCount)return profile.pirateUnlocked && day-pirateStage<=profile.pirateCleared;
         if(day==pyramidStage)return profile.progress()>=lastDay;
         if(day>=15 && day<=sideLimit){
@@ -364,10 +394,19 @@ struct Game {
         return (plant==int(Kind::kernel) && profile.pirateCleared) || profile.sideWon(trialFor(plant));
     }
     bool bonusPackets() const {return egypt() && level().seeds>0 && !beltDay() && !noPackets();}
+    // Locked and Loaded lends its original plants for this battle. Also
+    // allow the player to bring earned plants without duplicate packets.
+    int trialPacket(int index) const {
+        auto first=gameData::presetBank+(stage-19)*6;
+        if(index<6)return first[index];
+        for(int k=0;k<int(Kind::shovel);++k)
+            if(earnedPlant(k) && std::find(first,first+6,k)==first+6 && index--==6)return k;
+        return -1;
+    }
     int seedChoices() const {
         if(pyramidDay())return profile.run.packets();
         if(standDay())return standChoices();
-        if(presetDay())return level().seeds;
+        if(presetDay()){int n=6;while(trialPacket(n)>=0)++n;return n;}
         int n=regularChoices();
         if(bonusPackets())for(int plant=int(Kind::bloomerang);plant<int(Kind::shovel);++plant)
             n+=earnedPlant(plant);
@@ -376,7 +415,7 @@ struct Game {
     int seedAt(int index) const {
         if(pyramidDay())return profile.run.packet(index);
         if(standDay())return standPacket(index);
-        if(presetDay())return gameData::presetBank[(stage-19)*6+index];
+        if(presetDay())return trialPacket(index);
         if(index<regularChoices())return index;
         int extra=index-regularChoices();
         if(bonusPackets())for(int plant=int(Kind::bloomerang);plant<int(Kind::shovel);++plant)
@@ -686,7 +725,7 @@ struct Game {
         *this=Game{};
         random.seed(nextSeed);
         profile=keep; stage=day; scene=Scene::lawn;
-        deckReplay=pirateDay() && profile.pirateCleared>pirateIndex();
+        deckReplay=cannonChallenge()?profile.medal(cannonIndex()):pirateDay() && profile.pirateCleared>pirateIndex();
         repeatEgypt=day>=4 && day<=lastDay+3 && profile.progress()>=day-3;
         if(pyramidDay())preparePyramid();
         startGoals();
@@ -696,7 +735,7 @@ struct Game {
         if(standDay()){
             sun=standRules().sun;food=standRules().food;
             planning=true;
-        }else if(egypt() && level().seeds>0 && profile.prize(4))sun+=gameData::originalSun;
+        }else if(egypt() && level().seeds>0 && profile.extraSun())sun+=gameData::originalSun;
         if(pyramidDay())sun+=profile.run.bonus;
         displayedSun=sun;
         lesson=day>=3?Lesson::defend:std::array{Lesson::plantPea,Lesson::flowers,Lesson::dig}[day];
@@ -746,6 +785,7 @@ struct Game {
     }
     void skipChoicePan(){if(presentingChoices())advanceChoices(choiceWait()+choiceSlide-choiceAge+.00001);}
     void offerSeeds(){
+        selected=Kind::none;packetCount=0;packetOrder.fill(-1);
         scene=Scene::chooser;time=-panBack();choiceAge=streetTime=0;
         cues.push_back(street.empty()?Cue::offerSeeds:Cue::pan);
     }
@@ -755,16 +795,20 @@ struct Game {
             if(scene==Scene::outro)start(4);
             if(!egypt())goHome();
             else if(stage==5 && profile.progress()<2)startFoodLesson();
-            else if(stage==6 && profile.progress()<3)startBuyLesson();
+            else if(stage==6 && profile.progress()<3){
+                if(profile.assist)startBuyLesson();
+                else {food=1;offerSeeds();}
+            }
             else if((mowerGoal() || extraMemory()) && stage!=27 && !profile.sideWon(stage))beginWrap(false);
-            else if(presetDay()){scene=Scene::lawn;cues.push_back(Cue::pan);}
+            else if(presetDay())offerSeeds();
             else if(beltDay()){
                 if(delivery()?!profile.sideWon(stage):profile.progress()<11)beginWrap(false);
                 else {scene=Scene::lawn;cues.push_back(Cue::pan);}
             }
             else if(powerDay())beginJarTalk();
+            else if(cannonChallenge() && cannonIndex()<2 && !deckReplay)beginWrap(false);
             else if(memoryDay() || shootingGallery())scene=Scene::lawn;
-            else if(stage==9 && profile.progress()<6){
+            else if(profile.assist && stage==9 && profile.progress()<6){
                 powerSalesTalk=true;scene=Scene::story;lines=0;pennyTime=storyTime=0;
             }
             else if(stage==pirateStage && !deckReplay){scene=Scene::story;lines=0;storyTime=pennyTime=0;}
@@ -807,17 +851,18 @@ struct Game {
         if(readingNote() && lines+1<int(pirateDay()?std::size(gameData::seaNote):std::size(gameData::noteLines))){
             ++lines;cues.push_back(Cue::mapVoice);return;
         }
-        if(scene==Scene::reward && (beltDay() || stage==27) && afterTrophy){beginWrap(true);return;}
+        if(scene==Scene::reward && (beltDay() || stage==27 || cannonChallenge()) && afterTrophy){beginWrap(true);return;}
         if(scene==Scene::reward && stage<3)loadDay(stage+1);
         else if(scene==Scene::reward && egypt())enterMap();
     }
     void takePrize() {
         if(scene==Scene::pickup && rewardAge>=pickupDelay && revealAge<0) {
-            revealAge=0;cues.push_back(failedStar()?Cue::deny:starReward()?Cue::starAward:bagPrize()?Cue::bagOpen:beltDay()?Cue::pyramid:noteDay()?Cue::noteOpen:Cue::prize);
+            revealAge=0;cues.push_back(failedStar()?Cue::deny:starReward() || cannonChallenge()?Cue::starAward:bagPrize()?Cue::bagOpen:beltDay()?Cue::pyramid:noteDay()?Cue::noteOpen:Cue::prize);
         }
     }
     const gameData::EgyptSpeech& egyptLine() const {
         using namespace gameData;
+        if(cannonChallenge())return cannonTalkSpeech[cannonIndex()*2+lines];
         if(pirateDay())return seaFinale()?seaOutroSpeech[lines]:deckIntroSpeech[lines];
         if(finalTalk){
             if(standDay())return standLinesSpeech[standLine()];
@@ -1116,8 +1161,11 @@ struct Game {
         selected=Kind::none;feedbackTime=0;
         if(k==Kind::food){feed(t);return;}
         if(k==Kind::shovel) {
+            rescuePlant(t);
             cues.push_back(Cue::dig);
             if(planning){sun+=seed(int(plants[t].kind)).cost;displayedSun=sun;}
+            else if(profile.shovelBonus() && egypt() && !practicing())
+                sun=std::min(gameData::maxSun,sun+plants[t].sunSpent/4);
             soil.push_back({t,true});
             plants[t]={};
             if(lesson==Lesson::dig) {
@@ -1133,6 +1181,7 @@ struct Game {
         const auto& spec=seed(int(k));
         cues.push_back(Cue::plant);
         soil.push_back({t,false});
+        rescuePlant(t);
         plants[t]={k,double(spec.hp)};
         if(k==Kind::flower || k==Kind::twinSun)plants[t].timer=initialBloom(k);
         if(k==Kind::snap)plants[t].timer=gameData::snapFirst;
@@ -1141,7 +1190,7 @@ struct Game {
         if(k==Kind::buster)cues.push_back(Cue::busterBite);
         if(k==Kind::bloomerang)plants[t].timer=gameData::boomerInitial;
         if(beltDay())removePacket(beltIndex);
-        else {sun-=spec.cost;if(planning)displayedSun=sun;else cooldown[int(k)]=spec.recharge;}
+        else {plants[t].sunSpent=spec.cost;sun-=spec.cost;if(planning)displayedSun=sun;else cooldown[int(k)]=spec.recharge;}
         countPlant(spec.cost);
         switch(lesson) {
         case Lesson::plantPea:lesson=Lesson::collectSun;message(gameData::plantedPeaAdvice,4);dropTimer=5.1;break;
@@ -1493,6 +1542,10 @@ struct Game {
         }
         if(scene==Scene::chooser){storyTime+=dt;advanceChoices(dt);return;}
         if(preview())streetTime+=dt;
+        if(!cannonAwards.empty()){
+            for(auto& award:cannonAwards)award.age+=dt;
+            std::erase_if(cannonAwards,[](const auto& a){return a.age>=1.6;});
+        }
         if((scene==Scene::reward || scene==Scene::story) && revealAge>=0)revealAge+=dt;
         for(auto& s:soil)s.age+=dt;
         std::erase_if(soil,[](const Soil& s){return s.age>=(s.dig?gameData::digSoilDuration:gameData::plantSoilDuration);});
@@ -1547,6 +1600,9 @@ struct Game {
                 else if(sideGame()){
                     afterTrophy=starEarned() && !profile.sideWon(stage);
                     if(starEarned())profile.sideStars|=1<<(stage-15);
+                }else if(cannonChallenge()){
+                    afterTrophy=cannonIndex()==2 && !deckReplay;
+                    recordScore();
                 }else if(pirateDay()){
                     afterTrophy=seaFinale() && !deckReplay;
                     profile.pirateCleared=std::max(profile.pirateCleared,pirateIndex()+1);
@@ -1621,7 +1677,7 @@ struct Game {
         bool won=wave+1==level().waves && spawned && zombies.empty() && !stormsLeft;
         if(replayStar())updateGoals(won);
         if(won){
-            if(shootingGallery() && galleryScore<gameData::flockMinScore){scene=Scene::lost;cues.push_back(Cue::loss);return;}
+            if(shootingGallery() && galleryScore<course().target){recordScore();scene=Scene::lost;cues.push_back(Cue::loss);return;}
             clearPower();
             if(bagPrize())bagLine=std::uniform_int_distribution<int>(1,int(std::size(gameData::bagText))-1)(random);
             scene=Scene::pickup;selected=Kind::none;peas.clear();missiles.clear();cabbages.clear();discs.clear();discSparks.clear();suns.clear();collected.clear();fast=false;

@@ -3,12 +3,88 @@ static void verifyPirate(){
     auto temp=std::filesystem::temp_directory_path()/(L"pvz2-deck-"+std::to_wstring(GetCurrentProcessId())+L".dat");
     View v(temp);auto& g=v.game;
     auto shot=[&](const wchar_t* file){frame(v,std::filesystem::path("work")/file,1920,1080);};
+    {
+        auto path=temp;path+=L".assist";
+        auto local=std::make_unique<View>(path);auto& sample=*local;auto& play=sample.game;
+        play.profile.mapUnlocked=true;play.profile.cleared=4;play.profile.egyptCleared=2;play.profile.coins=9000;
+        play.loadDay(6);play.finishMovie();
+        check(play.scene==Scene::chooser && play.food==1 && play.hasFood() && !play.buyDrill() && !play.foodShop(),"Standard Day 3 gift");
+        selectTestPlants(play);play.beginDefense();play.time=12;sample.key('P');
+        check(play.selected==Kind::food,"Gift not playable");
+        play.profile.egyptCleared=5;play.loadDay(9);play.finishMovie();
+        check(play.scene==Scene::chooser && !play.powerSalesTalk,"Standard sales prompt");
+        selectTestPlants(play);play.beginDefense();play.time=12;frame(sample,{},1280,720);
+        auto hit=[&](RectF r){
+            float x=r.X+r.Width/2,y=r.Y+r.Height/2;
+            sample.pointerDown(x,y);sample.pointerUp(x,y);
+        };
+        check(play.scene==Scene::lawn && !play.foodShop() && !play.powersEnabled(),"Standard battle controls");
+        int leaves=play.food;
+        hit(sample.plusBox());hit(sample.priceBox());hit(sample.powerBox(1));hit(sample.powerBox(1));
+        sample.key('8');sample.key('8');
+        check(play.pendingPower<0 && play.activePower<0 && !play.confirmFood && play.profile.coins==9000 && play.food==leaves,"Hidden store accepted input");
+        play.profile.egyptCleared=10;play.start(14);play.time=12;sample.key(VK_F1);sample.key(VK_F1);
+        check(play.beltDay() && play.pendingPower<0 && play.activePower<0 && play.profile.coins==9000,"Conveyor bypassed Assist");
+        play.start(8);check(play.powersEnabled(),"Free power lesson disabled");
+        play.profile.pirateUnlocked=true;play.profile.egyptCleared=11;play.profile.assist=true;
+        for(int day:{2,4,7}){
+            play.profile.pirateCleared=day-1;
+            play.loadDay(Game::pirateStage+day-1);play.finishMovie();play.skipChoicePan();
+            play.togglePacket(0);sample.sync();
+            auto profile=play.profile;auto saved=sample.save.read();auto rolls=play.random;auto seeds=play.packetOrder;
+            check(sample.canPractice(),"Counter lesson missing");
+            frame(sample,{},1280,720);
+            if(day==7)frame(sample,std::filesystem::path(L"work")/L"practice-picker.png",1024,768);
+            if(day==2)sample.key('T');else hit(sample.buttons().back().box);
+            check(sample.beforePractice && play.scene==Scene::lawn && !play.powersEnabled(),"Counter entry");
+            check(play.profile==profile && !play.foodShop() && Sound::score(play).id==deckChoose,"Practice music or settings changed");
+            auto advance=[&](int frames){for(int i=0;i<frames;++i)sample.stepPractice(1./60);};
+            auto snap=[&](const wchar_t* what){frame(sample,std::filesystem::path(L"work")/(L"practice"+std::to_wstring(day)+what+L".png"),1280,720);};
+            advance(200);check(sample.trialPhase==View::TrialPhase::waiting,"Counter did not wait");
+            snap(L"-ready");sample.key('R');advance(120);
+            sample.key('8');sample.key('8');sample.key('F');
+            check(!play.fast && play.pendingPower<0 && sample.save.read()==saved,"Practice accepted campaign command");
+            if(day==4)sample.key(VK_RETURN);else hit(sample.practiceTarget());
+            check(sample.trialPhase==View::TrialPhase::playing,"Counter action failed");
+            advance(46);snap(L"-action");advance(420);
+            check(sample.trialPhase==View::TrialPhase::complete,"Counter lesson failed");
+            snap(L"-complete");
+            if(day==7){
+                check(play.plants[20].shield>0 && !play.carried(20),"Missed rescue");
+                sample.key('R');advance(120);
+                check(std::any_of(play.zombies.begin(),play.zombies.end(),[](auto& z){return z.perch==20;}),"Parrot did not claim Wall-nut");
+                sample.key('B');advance(51);snap(L"-butter");advance(240);
+                check(sample.trialPhase==View::TrialPhase::complete && play.plants[20].kind==Kind::nut &&
+                    !play.plants[20].shield && !play.food && !play.carried(20),"Butter rescue failed");
+            }
+            if(day==4)check(play.plants[22].kind==Kind::none,"Barrel missed the spike");
+            if(day==2)check(play.zombies.empty(),"Flock escaped butter");
+            if(day==7)hit(sample.buttons()[0].box);else sample.key(VK_ESCAPE);
+            check(!sample.beforePractice && play.scene==Scene::chooser && play.packetOrder==seeds &&
+                play.profile==profile && play.random==rolls && sample.save.read()==saved,"Practice changed the campaign");
+            std::cout<<"Day "<<day<<" counter lesson and return passed."<<std::endl;
+        }
+        local.reset();std::filesystem::remove(path);
+    }
     check(!g.available(Game::pirateStage),"Pirate gate bypassed");
     g.profile.cleared=4;g.profile.mapUnlocked=true;g.profile.egyptCleared=11;
     g.profile.sideStars=31;g.profile.gateMask=g.profile.prizes=31;
     g.profile.pirateUnlocked=true;g.profile.music=true;
-    check(!g.earnedPlant(int(Kind::kernel)) && g.profile.balance()==0,"Unexpected first visit inventory");
+    check(!g.earnedPlant(int(Kind::kernel)) && g.profile.balance()==5,"Unexpected first visit inventory");
     g.enterMap();v.focusWorld(1,false);
+    {
+        Sound harbor;
+        harbor.sync(g,0);check(harbor.currentAmbience()==deckSea[0],"Missing dock ambience");
+        g.scene=Scene::universe;harbor.sync(g,.1);check(harbor.currentAmbience()==spaceLoop,"Waves over world selection");
+        g.scene=Scene::map;g.profile.effects=false;harbor.sync(g,.2);check(!harbor.currentAmbience(),"Map effects mute");
+        g.profile.effects=true;
+        Game classic=g,boosted=g;
+        classic.profile.gardenUpgrades=false;
+        classic.start(Game::pirateStage);boosted.start(Game::pirateStage);
+        check(classic.sun==classic.level().sun && boosted.sun==classic.sun+originalSun &&
+              boosted.foodCapacity()==classic.foodCapacity()+1,"Garden bonuses did not toggle");
+        check(classic.earnedPlant(int(Kind::bloomerang)) && classic.profile.prizes==31,"Garden setting removed unlocks");
+    }
     shot(L"pirate-start.png");
     int node=v.dayNode(1);
     check(v.playable(v.region().nodes[node]) && !v.playable(v.region().nodes[v.dayNode(2)]),"Pirate map routing");
@@ -19,7 +95,7 @@ static void verifyPirate(){
     shot(L"pirate-dialogue.png");
     g.nextLine();g.tick(.4);check(g.egyptLine().speaker==1,"Dave line missing");g.nextLine();
     check(g.scene==Scene::chooser && !g.street.empty(),"Pirate preview");
-    g.skipChoicePan();shot(L"pirate-chooser.png");
+    g.skipChoicePan();shot(L"pirate-chooser.png");selectTestPlants(g);
     g.beginDefense();
     check(g.scene==Scene::lawn && g.level().waves==10 && g.spawnTimer==18,"Pirate seed bank");
     for(int t=0;t<45;++t)check(g.validTile(t,Kind::pea)==(t/9!=2 || t%9<=4),"Pirate plank geometry");
@@ -117,7 +193,7 @@ static void verifyPirate(){
         check(g.scene==Scene::chooser && !g.deckReplay && g.pirateIndex()==day-1,"Missing day chooser");
         check(g.levelName()==L"Pirate Seas - Day "+std::to_wstring(day),"Island title");
         int pick=day==2?int(Kind::kernel):int(Kind::snap);
-        g.togglePacket(0);
+        selectTestPlants(g);g.togglePacket(0);
         for(int i=0;i<g.seedChoices();++i)if(g.seedAt(i)==pick)g.togglePacket(i);
         check(g.packetSlot(pick)>=0 && g.packetCount==g.requiredPackets(),"Day's plant unavailable");
         shot(day==2?L"pirate2-chooser.png":L"pirate3-chooser.png");
@@ -184,7 +260,7 @@ static void verifyPirate(){
     }
     v.visitNode(v.dayNode(3));g.finishMovie();g.skipChoicePan();
     check(g.scene==Scene::chooser && g.bagPrize() && g.earnedPlant(int(Kind::spike)),"Missing Spikeweed on replay");
-    g.togglePacket(0);g.togglePacket(g.seedChoices()-1);
+    selectTestPlants(g);g.togglePacket(0);g.togglePacket(g.seedChoices()-1);
     check(g.packetSlot(int(Kind::spike))>=0,"Spikeweed bank");
     shot(L"pirate3-replay.png");g.beginDefense();g.time=30;
     g.plants[20]={Kind::snap,300,0,0,20};g.plants[31]={Kind::spike,300,0,0,20};

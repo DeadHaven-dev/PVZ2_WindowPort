@@ -144,7 +144,8 @@
             strike(z,amount);z.flash=.11;
         };
         if(direct){
-            deal(*direct,butter && direct->gull?direct->hp:damage);
+            bool flying=direct->gull || direct->crew==Zombie::parrot;
+            deal(*direct,butter && flying?direct->hp:damage);
             if(butter && direct->hp>0)
                 direct->butter=std::max(direct->butter,double(m.kind==Payload::storm?butterPowerStun:butterStun));
         }else if(m.target<0 && graves[-m.target-1]>0)damageGrave(-m.target-1,damage);

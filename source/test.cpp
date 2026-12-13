@@ -4,6 +4,13 @@
 #include <iostream>
 
 static void check(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
+static void selectTestPlants(Game& g){
+    check(g.scene==Scene::chooser && g.packetCount==0 && g.selected==Kind::none &&
+        std::all_of(g.packetOrder.begin(),g.packetOrder.end(),[](int k){return k==-1;}),"Preselected packets");
+    g.beginDefense();check(g.scene==Scene::chooser,"Empty tray accepted");
+    for(int i=0;i<g.requiredPackets();++i)g.togglePacket(i);
+    check(g.packetCount==g.requiredPackets(),"Manual selection failed");
+}
 static void frame(View& v,const std::filesystem::path& path={},int width=1024,int height=768) {
     v.compose(width,height);
     Bitmap& bmp=*v.framebuffer.bitmap;
@@ -1274,7 +1281,9 @@ static void verifyFrost(){
     g.plants[1]={Kind::iceberg,300};g.food=1;g.select(Kind::food);g.place(1);tick(48);
     check(g.zombies[0].frozen>14.8 && g.zombies[1].frozen>14.8 && g.food==0,"Boosted freeze missed visible walkers");
     tick(45);check(g.plants[1].kind==Kind::none,"Boosted lettuce should be single use");
-    g.profile.coins=1200;g.startPower(1);check(g.pendingPower==1 && g.profile.coins==1200,"Power charged before confirmation");
+    g.profile.coins=1200;g.startPower(1);g.startPower(1);
+    check(!g.profile.assist && g.activePower<0 && g.pendingPower<0 && g.profile.coins==1200,"Power purchase without Assist");
+    g.profile.assist=true;g.startPower(1);check(g.pendingPower==1 && g.profile.coins==1200,"Power charged before confirmation");
     g.cancelTool();g.startPower(1);g.startPower(1);check(g.profile.coins==0 && g.activePower==1,"Toss confirmation did not consume the displayed price");
     g.clearPower();g.startPower(0);g.startPower(0);check(g.activePower<0 && !g.profile.coins,"Overspent coins");
     std::cout<<"Verified Explorer torch, fire contact, 10 and 15 second freezes, thaw and coin-only power costs.\n";
@@ -1416,7 +1425,7 @@ static void verifyStreet(){
             g.tick(.02);
             check(g.cues==std::vector{Cue::offerSeeds},"Chooser arrival cue out of sync");
             g.tick(.4);check(!g.presentingChoices() && !g.wave && !g.spawned && g.spawnTimer==delay,"Preview advanced the lawn");
-            g.beginDefense();g.tick(2.49);check(g.preview(),"Return pan ended early");
+            selectTestPlants(g);g.beginDefense();g.tick(2.49);check(g.preview(),"Return pan ended early");
             g.tick(.02);check(!g.preview() && !g.spawned,"Return pan ended late");
         }
         ++tested;
@@ -1600,6 +1609,8 @@ static void verifyDesert(){
           g.graves[33]==500,"Barrage hit the wrong graves or dealt standard damage");
     check(g.zombies.size()==2 && g.zombies[0].hp==30 && g.zombies[1].hp==70,"Cabbage-pult volley missed a target");
     int before=g.profile.coins;g.profile.coins=2000;
+    check(!g.buyFood() && !g.buyFood() && !g.confirmFood && g.profile.coins==2000,"Leaf purchase without Assist");
+    g.profile.assist=true;
     g.buyFood();check(g.profile.coins==2000 && g.confirmFood,"Coin spend on first click");
     g.buyFood();check(g.profile.coins==1000 && g.food==1,"Plant Food purchase mismatch");
     g.profile.coins=before;
@@ -1872,10 +1883,10 @@ static void verifyEgyptReturn(){
               g.profile.coins==bagCoins*silverValue && !g.clearKeyAward,"Repeat award not credited once");
         g.rewardNext();check(g.scene==Scene::map && g.mapLine<0,"Repeat opened first-clear dialogue");
     }
-    g.profile.egyptCleared=9;g.profile.prizes=7;g.start(4);
+    g.profile.egyptCleared=9;g.profile.prizes=7;g.profile.assist=true;g.start(4);
     check(g.requiredPackets()==4 && g.seedChoices()==11 && g.hasFood() && g.foodShop() && g.powersEnabled(),
           "Replay lost unlocked tools");
-    g.offerSeeds();g.togglePacket(0);g.togglePacket(4);
+    g.offerSeeds();selectTestPlants(g);g.togglePacket(0);g.togglePacket(4);
     check(g.packetSlot(int(Kind::cabbage))==3,"Unlocked plant missing on replay");
     g.beginDefense();g.time=28;g.zombies.push_back({1,0,760,270});g.zombies.back().id=++g.nextId;
     g.plants[9]={Kind::cabbage,300};g.plants[9].age=12;
@@ -2351,7 +2362,7 @@ static void replayTest(){
                 ++retries;++losses[stage-3];p.button(Action::retry);g.finishMovie();
                 for(int n=0;n<12 && g.scene==Scene::story;++n){g.tick(2);g.nextLine();}
                 if(!g.beltDay()){
-                    check(g.scene==Scene::chooser && g.packetCount==6,"Missing chooser on retry");
+                    check(g.scene==Scene::chooser && g.packetCount==0,"Missing chooser on retry");selectTestPlants(g);
                     p.button(Action::plantNow);
                 }
                 check(g.scene==Scene::lawn && !g.spawned && g.zombies.empty() && !g.food && g.profile.coins==coins,
@@ -2574,6 +2585,7 @@ static void verifySpins(const std::filesystem::path& temp){
 static void verifyGoals(){
     using Goal=Game::Goal;
     Profile garden;garden.mapUnlocked=true;garden.cleared=4;garden.egyptCleared=11;
+    garden.assist=true;
     check(garden.starCount()==3 && garden.dayStars(5)==1 && garden.dayStars(8)==1 && garden.dayStars(11)==1,"Legacy single-star migration");
     for(int day:{1,2,3,4,6,7,9,10}){
         for(int rank=0;rank<3;++rank){
@@ -2635,7 +2647,7 @@ static void verifyGateSave(const std::filesystem::path& temp){
     SaveFile file(temp);
     {std::ofstream f(temp);f<<"PVZ2-T1 4 1 0 560 1 1 3\n";}
     auto old=file.read();
-    check(old.keys()==1 && old.progress()==3 && old.music && !old.effects && old.coins==560,"Legacy Day 3 migration");
+    check(old.keys()==1 && old.progress()==3 && !old.assist && !old.medal(0) && old.gardenUpgrades && old.music && !old.effects && old.coins==560,"Legacy Day 3 migration");
     auto first=old,second=old;
     first.gateMask=first.prizes=1;first.sideStars=1;
     check(file.write(first,old) && first.keys()==1,"First gate write");
@@ -2649,12 +2661,14 @@ static void verifyGateSave(const std::filesystem::path& temp){
     auto complete=merged;complete.sideStars=63;complete.egyptCleared=10;
     check(complete.balance()==8 && !complete.canCross(),"Day 11 lock bypassed");
     complete.egyptCleared=11;complete.sideStars=31;
-    check(complete.balance()==8 && complete.canCross(),"Exactly eight stars refused");
+    check(complete.balance()==8 && complete.canCross(),"Passage refused after Day 11");
+    Profile storyOnly{};storyOnly.egyptCleared=11;
+    check(storyOnly.starCount()==3 && storyOnly.canCross(),"Optional paths required to reach Pirate Seas");
     check(file.write(complete,merged),"Gate save setup");
     auto concurrent=complete,unopened=complete;
     complete.pirateUnlocked=concurrent.pirateUnlocked=true;
-    check(file.write(complete,unopened) && complete.balance()==0,"Exact star cost");
-    check(file.write(concurrent,unopened) && concurrent.pirateUnlocked && concurrent.balance()==0,"Concurrent gate purchase");
+    check(file.write(complete,unopened) && complete.balance()==5,"Exact star cost");
+    check(file.write(concurrent,unopened) && concurrent.pirateUnlocked && concurrent.balance()==5,"Concurrent gate purchase");
     std::filesystem::remove(temp);
 }
 static void verify(const std::filesystem::path& captures) {
@@ -2669,29 +2683,31 @@ static void verify(const std::filesystem::path& captures) {
     check(v.welcome && g.scene==Scene::rename,"First launch name entry missing");
     capture(L"welcome.png");p.key(VK_RETURN);check(g.scene==Scene::title && !View(temp).players.firstVisit,"Name entry did not persist");
     capture(L"Start Menu.png");frame(v,captures.empty()?std::filesystem::path{}:captures/L"wide-menu.png",1280,720);
-    for(auto a:{Action::github,Action::changes}){
-        p.button(a);check(g.scene==Scene::service && v.service==a && v.requestedUrl.empty(),"Title shortcut failed");
-        capture(a==Action::changes?L"changelog.png":L"github.png");
-        if(a==Action::changes){
-            check(v.updatePage==0,"Changelog must open newest first");
-            p.key(VK_LEFT);check(v.updatePage==0,"Newer than first update");
-            p.button(Action::nextPage);check(v.updatePage==1,"Older changelog page missing");
-            capture(L"changelog-history.png");
-            for(int i=2;i<int(std::size(v.updates));++i){
-                p.button(Action::nextPage);check(v.updatePage==i,"Skipped changelog page");
-            }
-            p.key(VK_RIGHT);check(v.updatePage+1==int(std::size(v.updates)),"Past oldest update");
-            for(int i=int(std::size(v.updates))-2;i>=1;--i){
-                p.button(Action::previousPage);check(v.updatePage==i,"Cannot revisit update");
-            }
-            p.key(VK_PRIOR);check(v.updatePage==0,"Changelog page up");
-            p.key(VK_RIGHT);p.button(Action::back);p.button(a);
-            check(v.updatePage==0,"Reopening did not reset changelog");
-        }
-        p.button(Action::back);
+    std::wstring requestedUrl;
+    v.captureLink=&requestedUrl;
+    p.button(Action::changes);
+    check(g.scene==Scene::service && v.service==Action::changes && requestedUrl.empty(),"Title shortcut failed");
+    capture(L"changelog.png");
+    check(v.updatePage==0,"Changelog must open newest first");
+    p.key(VK_LEFT);check(v.updatePage==0,"Newer than first update");
+    p.button(Action::nextPage);check(v.updatePage==1,"Older changelog page missing");
+    capture(L"changelog-history.png");
+    for(int i=2;i<int(std::size(v.updates));++i){
+        p.button(Action::nextPage);check(v.updatePage==i,"Skipped changelog page");
     }
+    p.key(VK_RIGHT);check(v.updatePage+1==int(std::size(v.updates)),"Past oldest update");
+    for(int i=int(std::size(v.updates))-2;i>=1;--i){
+        p.button(Action::previousPage);check(v.updatePage==i,"Cannot revisit update");
+    }
+    p.key(VK_PRIOR);check(v.updatePage==0,"Changelog page up");
+    p.key(VK_RIGHT);p.button(Action::back);p.button(Action::changes);
+    check(v.updatePage==0,"Reopening did not reset changelog");
+    p.button(Action::back);
+    p.button(Action::github);
+    check(requestedUrl==L"https://github.com/DeadHaven-dev/PVZ2_WindowPort" && g.scene==Scene::title,"Wrong GitHub destination");
     p.button(Action::discord);
-    check(v.requestedUrl==L"https://discord.gg/48GDFhjRft" && g.scene==Scene::title,"Wrong invite destination");
+    check(requestedUrl==L"https://discord.gg/48GDFhjRft" && g.scene==Scene::title,"Wrong invite destination");
+    v.captureLink=nullptr;
     p.button(Action::settings);p.button(Action::days);p.click(640,428);check(g.scene==Scene::days,"Locked day started");
     p.button(Action::worldsMenu);check(g.scene==Scene::universe,"World selection missing from settings");
     p.key(VK_RETURN);p.key(VK_RETURN);check(g.scene==Scene::map && v.atlas.selected>=0,"Map bypassed tutorial");
@@ -2729,18 +2745,23 @@ static void verify(const std::filesystem::path& captures) {
         capture(L"soundtrack.png");p.key(VK_ESCAPE);
         check(!album.playing && g.scene==Scene::settings,"Album failed to close");
     }
+    check(!g.profile.assist,"Default Assist");
+    p.button(Action::upgrades);capture(L"garden-options.png");
+    p.button(Action::assist);
+    check(g.profile.assist && SaveFile(temp).read().assist,"Assist preference before first day");
+    check(!g.profile.gardenUpgrades && !SaveFile(temp).read().gardenUpgrades,"Garden preference before first day");
     p.button(Action::music);p.button(Action::effects);
     auto pref=SaveFile(temp).read();check(!pref.music && !pref.effects,"Settings persistence failed");
     p.button(Action::controls);capture(L"controls.png");p.key(VK_ESCAPE);check(g.scene==Scene::settings,"Controls navigation failed");
     p.key(VK_ESCAPE);p.button(Action::players);p.button(Action::slot2);
-    check(g.profile.music && g.profile.effects && g.profile.cleared==0,"Profiles shared progress");
+    check(g.profile.music && g.profile.effects && g.profile.gardenUpgrades && !g.profile.assist && g.profile.cleared==0,"Profiles shared progress");
     p.button(Action::players);p.button(Action::rename);
     for(auto c:std::wstring(L"Rose"))SendMessageW(wnd,WM_CHAR,c,0);
     p.key(VK_RETURN);check(v.name()==L"Rose","Player rename failed");
     check(View(temp).name()==L"Rose","Active player or name failed to persist");
     p.button(Action::slot1);
-    check(!g.profile.music && v.name()==L"Player","Profile selection failed");
-    p.button(Action::settings);
+    check(!g.profile.music && !g.profile.gardenUpgrades && g.profile.assist && v.name()==L"Player","Profile selection failed");
+    p.button(Action::settings);p.button(Action::upgrades);
     p.key(VK_ESCAPE);frame(v,{},1280,720);p.key(VK_RETURN);check(g.scene==Scene::intro,"Intro did not start");
     auto movie=[&](double at,const wchar_t* name){
         g.tick(at-g.movieTime);frame(v,captures.empty()?std::filesystem::path{}:captures/name,1280,720);
@@ -2838,20 +2859,31 @@ static void verify(const std::filesystem::path& captures) {
         if(n==1)wide(L"egypt-arrive.png");else frame(v);
         p.key(VK_RETURN);
     }
-    check(g.scene==Scene::chooser,"Missing packet selection");wide(L"egypt-chooser.png");
+    check(g.scene==Scene::chooser,"Missing packet selection");wide(L"egypt-chooser.png");selectTestPlants(g);
     p.button(Action::seed0);p.key(VK_RETURN);
     check(g.scene==Scene::chooser && g.packetCount==3,"Started without a full seed bank");
     p.button(Action::seed0);p.button(Action::plantNow);
     check(g.preview(),"Missing pan back from the chooser");g.tick(g.panBack()+.01);g.tick(Game::openingEnd+.01);p.key('1');
     check(g.selected==Kind::flower,"Reordered seed bank ignored");p.key(VK_SPACE);p.button(Action::home);
-    p.button(Action::play);check(g.scene==Scene::days,"Completed menu replay failed");wide(L"days.png");
+    p.button(Action::play);check(g.scene==Scene::universe,"Completed tutorial did not go to Worlds");
+    p.key(VK_ESCAPE);check(g.scene==Scene::title,"Worlds back did not return to title");
+    p.button(Action::settings);p.button(Action::days);wide(L"days.png");
     p.button(Action::replayIntro);check(g.scene==Scene::intro,"Opening replay button failed");
     p.click(500,350);check(g.scene==Scene::tutorialPrompt && g.profile.cleared==4,"Movie skip changed progress");
-    p.key(VK_ESCAPE);p.button(Action::play);check(g.scene==Scene::days,"Replay could not return to day picker");
+    p.key(VK_ESCAPE);p.button(Action::play);check(g.scene==Scene::universe,"Opening replay changed Play destination");
+    p.key(VK_ESCAPE);p.button(Action::settings);p.button(Action::days);
     p.button(Action::day3);p.key(VK_RETURN);check(g.stage==2 && g.lesson==Lesson::dig,"Day selection failed");
     p.key(VK_SPACE);p.button(Action::home);check(g.profile.cleared==4,"Replay erased completion");
     p.button(Action::players);p.button(Action::slot2);check(g.profile.cleared==0 && g.profile.coins==0,"Progress leaked across players");
-    p.button(Action::play);p.key(VK_ESCAPE);p.button(Action::skip);p.button(Action::day4);p.key(VK_SPACE);
+    p.button(Action::play);p.key(VK_ESCAPE);p.button(Action::skip);
+    check(g.scene==Scene::universe && !g.profile.mapUnlocked && g.available(4) && !g.available(5),"Skip must open Worlds without awarding a day");
+    p.key(VK_ESCAPE);p.button(Action::settings);p.button(Action::days);p.button(Action::replayIntro);
+    p.key(VK_ESCAPE);p.button(Action::through);check(g.scene==Scene::lawn && !g.stage,"Replay opening to tutorial");
+    p.key(VK_SPACE);p.button(Action::home);p.button(Action::play);
+    check(g.scene==Scene::universe && g.profile.choice==TutorialChoice::skip,"Replay reset the skip decision");
+    p.key(VK_RETURN);check(g.scene==Scene::map,"First world unavailable after skipping");
+    p.key(VK_ESCAPE);check(g.scene==Scene::universe,"Back from first world skipped Worlds");
+    p.key(VK_ESCAPE);p.button(Action::settings);p.button(Action::days);p.button(Action::day4);p.key(VK_SPACE);
     check(g.stage==3 && !g.profile.cleared && View(temp).game.profile.choice==TutorialChoice::skip,"Skipping counted as a win or failed to persist");
     p.key(VK_SPACE);p.button(Action::home);
     p.button(Action::players);p.button(Action::slot1);check(g.profile.cleared==4 && g.profile.coins==150,"Returning player lost progress");
@@ -2912,7 +2944,8 @@ static void verify(const std::filesystem::path& captures) {
     p.syncLayout();auto r=v.islandBox(0);p.click(r.X+r.Width/2,317);
     check(g.scene==Scene::map && !v.atlas.world,"Egypt navigation failed");p.key(VK_ESCAPE);
     check(g.scene==Scene::title,"Map did not exit");p.button(Action::play);
-    check(g.scene==Scene::map && g.mapLine<0,"Completed profile did not resume on map");
+    check(g.scene==Scene::universe,"Completed profile did not resume on Worlds");
+    p.key(VK_RETURN);check(g.scene==Scene::map && g.mapLine<0,"Completed profile could not enter Egypt");
     auto visit=[&](int day){
         auto& n=v.region().nodes[v.dayNode(day)];auto pos=v.mapPosition(n.x,n.y);p.click(pos.X,pos.Y);
     };
@@ -2966,13 +2999,14 @@ static void verify(const std::filesystem::path& captures) {
         Game pending=g;
         if(!method)p.click(488,190);
         else p.key(method==1?VK_SPACE:VK_RETURN);
-        check(!g.presentingChoices() && g.scene==Scene::chooser && g.packetCount==4,"Pan skip leaked into the tray");
+        check(!g.presentingChoices() && g.scene==Scene::chooser && g.packetCount==0,"Pan skip leaked into the tray");
         g=std::move(pending);
     }
     g.tick(1.);frame(v,captures.empty()?std::filesystem::path{}:captures/"day2-out.png",1280,720);
     g.tick(1.15);frame(v,captures.empty()?std::filesystem::path{}:captures/"day2-slide.png",1280,720);
     wide(L"day2-choose.png");
     p.syncLayout();
+    selectTestPlants(g);
     auto bankSlot=v.seedBox(3);p.click(bankSlot.X+55,bankSlot.Y+35);
     check(g.packetCount==3 && g.packetSlot(3)<0,"The vertical bank did not release the packet");
     p.button(Action::seed3);check(g.packetCount==4,"Could not restore fourth packet");
@@ -3063,15 +3097,17 @@ static void verify(const std::filesystem::path& captures) {
                 else frame(v);
             }
         }
+        check(v.book.item()==2 && !v.hasUpgrade(2),"Shovel Bonus locked entry");
+        p.key(VK_LEFT);check(v.book.item()==1,"Keyboard bonus sun");
         p.key(VK_LEFT);check(v.book.item()==0,"Keyboard item");
-        p.key(VK_TAB);check(v.book.tab==0,"Keyboard tab");
+        p.key(VK_TAB);check(v.book.tab==(GetKeyState(VK_SHIFT)<0?1:0),"Keyboard tab");
         p.key('2');p.key(VK_RIGHT);check(v.book.tab==1 && v.book.item()==0,"Zombie tab wrap");
         p.pointer(WM_LBUTTONDOWN,683,436);p.pointer(WM_MOUSEMOVE,401,523);p.pointer(WM_LBUTTONUP,401,523);
         p.click(931,85);check(!v.book.visible && g.scene==Scene::map && v.atlas.panX==origin && g.profile==profile,"Book camera or profile");
         p.key('A');p.key(VK_ESCAPE);check(!v.book.visible && g.scene==Scene::map,"Almanac escape");
         p.syncLayout();
     }
-    std::cout<<"Verified Almanac navigation, 18 plants, 24 zombies and both upgrades.\n";
+    std::cout<<"Verified Almanac navigation, 18 plants, 24 zombies and three upgrades.\n";
     std::cout<<"Verified Plant Food lesson, nine waves, Cabbage-pult reward and map progress.\n";
     wide(L"day3-map.png");visit(3);p.key(VK_RETURN);
     check(g.buyTalk && g.stage==6,"No coin lesson on Day 3");
@@ -3100,7 +3136,7 @@ static void verify(const std::filesystem::path& captures) {
     for(int i=0;i<300;++i)g.tick(1./60);
     check(g.buyDrill() && g.scene==Scene::lawn,"Truncated post-purchase message");
     g.tick(1./60);
-    check(g.scene==Scene::chooser && g.packetCount==5 && g.packetOrder[4]==4,"Cabbage missing from seed tray");
+    selectTestPlants(g);check(g.scene==Scene::chooser && g.packetCount==5 && g.packetOrder[4]==4,"Cabbage missing from seed tray");
     wide(L"day3-choose.png");p.syncLayout();p.button(Action::plantNow);
     while(g.openingPhase()!=3)g.tick(1./60);
     check(!g.buyDrill() && g.food==1 && g.ready(Kind::food),"Plant Food lost after chooser");
@@ -3133,7 +3169,7 @@ static void verify(const std::filesystem::path& captures) {
     p.syncLayout();
     std::cout<<"Verified Day 3 chooser, coin tutorial, 12 waves, storm and key reward.\n";
     visit(4);p.key(VK_RETURN);check(g.stage==7 && g.scene==Scene::chooser,"Day 4 chooser failed");
-    wide(L"day4-choose.png");p.button(Action::plantNow);
+    wide(L"day4-choose.png");selectTestPlants(g);p.button(Action::plantNow);
     bool camelSeen=false,broken=false;
     for(int i=0;g.scene==Scene::lawn && i<30000;++i){
         g.tick(1./60);
@@ -3196,7 +3232,7 @@ static void verify(const std::filesystem::path& captures) {
     g.enterMap();v.openAtlas(Scene::title);g.tick(5);p.syncLayout();
     visit(6);p.key(VK_RETURN);check(g.stage==9 && g.powerSalesTalk,"Missing first Day 6 dialogue");
     g.tick(2);wide(L"power-sales.png");p.button(Action::advance);p.button(Action::advance);
-    check(g.scene==Scene::chooser && g.packetCount==6 && g.packetOrder[5]==5,"Iceberg missing from tray");
+    selectTestPlants(g);check(g.scene==Scene::chooser && g.packetCount==6 && g.packetOrder[5]==5,"Iceberg missing from tray");
     wide(L"day6-choose.png");p.button(Action::plantNow);
     while(g.openingPhase()!=3)g.tick(1./60);
     p.syncLayout();auto power=v.powerBox(0);
@@ -3234,7 +3270,7 @@ static void verify(const std::filesystem::path& captures) {
     wide(L"bag-reward.png");p.button(Action::next);g.tick(5);wide(L"day7-map.png");p.syncLayout();
     std::cout<<"Verified Day 6 six plants, 12 waves, Explorers, coin bag and map progress.\n";
     visit(7);p.key(VK_RETURN);check(g.stage==10 && g.scene==Scene::chooser,"Could not enter Day 7");
-    wide(L"day7-choose.png");p.button(Action::plantNow);
+    wide(L"day7-choose.png");selectTestPlants(g);p.button(Action::plantNow);
     bool bone=false,cast=false,rise=false,huge=false,two=false;
     for(int i=0;g.scene==Scene::lawn && i<54000;++i){
         g.tick(1./60);
@@ -3294,7 +3330,7 @@ static void verify(const std::filesystem::path& captures) {
     g.tick(Game::pickupDelay+.4);p.button(Action::takePrize);g.tick(Game::revealDuration+.05);p.button(Action::next);g.tick(5);p.syncLayout();
     std::cout<<"Verified Day 8 first deal and replay, nine waves, misses, pause and Bonk Choy.\n";
     visit(9);p.key(VK_RETURN);check(g.scene==Scene::chooser && g.stage==12,"Map to Day 9");
-    wide(L"choose-bonk.png");
+    selectTestPlants(g);g.togglePacket(3);g.togglePacket(6);wide(L"choose-bonk.png");
     p.button(Action::seed3);check(g.packetSlot(3)==-1 && g.packetCount==6,"Bank overfilled");
     p.button(Action::seed6);p.button(Action::seed3);check(g.packetSlot(3)==5,"Swap to Potato Mine");
     p.button(Action::seed3);p.key('7');check(g.packetSlot(6)==5 && g.packetCount==6,"Swap to Bonk Choy");
@@ -3336,7 +3372,7 @@ static void verify(const std::filesystem::path& captures) {
     check(g.scene==Scene::reward && View(temp).game.profile.progress()==9,"Day 9 progress not saved");
     wide(L"twin-reward.png");p.button(Action::next);g.tick(5);wide(L"day10-map.png");p.syncLayout();
     std::cout<<"Verified Day 9 and Repeater. Armor, damage, break, run, fist, flurry "<<shell<<cracked<<emerge<<sprint<<boxing<<blitz<<".\n";
-    visit(10);p.key(VK_RETURN);check(g.scene==Scene::chooser && g.stage==13 && g.packetCount==6 && g.seedChoices()==8,"Map to Day 10");
+    visit(10);p.key(VK_RETURN);selectTestPlants(g);g.togglePacket(3);g.togglePacket(6);g.togglePacket(0);g.togglePacket(7);check(g.scene==Scene::chooser && g.stage==13 && g.packetCount==6 && g.seedChoices()==8,"Map to Day 10");
     wide(L"choose-twin.png");
     p.button(Action::seed7);p.key('1');check(g.packetSlot(0)==5 && g.packetSlot(7)<0,"Peashooter swap");
     p.button(Action::seed0);p.key('8');check(g.packetSlot(7)==5 && g.packetSlot(0)<0,"Repeater swap");
@@ -3402,9 +3438,8 @@ static void verify(const std::filesystem::path& captures) {
     };
     playFrames(40);wide(L"stargate-activate.png");playFrames(65);
     clickStarGate();wide(L"stargate-low.png");
-    check(g.scene==Scene::worldPreview && v.atlas.preview==1 && !g.profile.canCross(),"Locked star preview");
-    p.click(492,584);
-    check(g.scene==Scene::worldPreview && !g.profile.pirateUnlocked && g.profile.balance()==3,"Opened with too few stars");
+    check(g.scene==Scene::worldPreview && v.atlas.preview==1 && g.profile.canCross(),"Missing story passage");
+    check(!g.profile.pirateUnlocked && g.profile.balance()==3,"Passage charged before confirmation");
     p.key(VK_ESCAPE);
     {
         Game before=std::move(g);g=Game{};g.profile=before.profile;g.start(14);g.time=80;
@@ -3457,7 +3492,7 @@ static void verify(const std::filesystem::path& captures) {
     check(g.scene==Scene::map && g.mapLine<0 && View(temp).game.profile.starCount()==4,"Duplicate star or story");
     v.atlas.panX=float(v.region().nodes[v.dayNode(4)].x);v.limitCamera();p.syncLayout();
     visit(4);p.key(VK_RETURN);check(g.scene==Scene::chooser && g.seedChoices()==9 && g.replayStar(),"Extra packet missing");
-    p.button(Action::seed0);p.button(Action::seed8);check(g.packetOrder[5]==8,"Bloomerang slot wrong");
+    selectTestPlants(g);p.button(Action::seed0);p.button(Action::seed8);check(g.packetOrder[5]==8,"Bloomerang slot wrong");
     wide(L"bloom-choose.png");p.button(Action::plantNow);playFrames(int(std::ceil(60*(g.panBack()+Game::openingEnd))));
     g.sun=175;g.cooldown[8]=0;p.plant(Kind::bloomerang,2,true);
     check(g.plants[2].kind==Kind::bloomerang && g.sun==0,"Bloomerang purchase");
@@ -3482,7 +3517,7 @@ static void verify(const std::filesystem::path& captures) {
         check(g.scene==Scene::chooser && g.seedChoices()==10 && g.seedAt(9)==9,"Choose ten");
         check(std::count(g.endangered.begin(),g.endangered.end(),true)==3+j && g.count(Kind::flower)==3+j,"Wrong endangered flower count");
         check(std::count(g.graves.begin(),g.graves.end(),700)==(j==0?4:j==1?5:7),"Grave count");
-        p.button(Action::seed3);p.key('0');
+        selectTestPlants(g);p.button(Action::seed3);p.key('0');
         check(g.packetOrder[5]==9,"Missing last packet");
         if(!j)wide(L"protect-choose.png");
         p.button(Action::plantNow);
@@ -3539,6 +3574,7 @@ static void verify(const std::filesystem::path& captures) {
             if(!line)wide(j==0?L"preset-intro.png":j==1?L"preset-fence.png":L"preset-pults.png");
             p.button(Action::advance);
         }
+        selectTestPlants(g);g.beginDefense();
         check(g.scene==Scene::lawn && g.packetCount==6 && g.level().waves==(j==2?12:16),"Preset chooser skipped");
         for(int n=0;n<6;++n)check(g.packetOrder[n]==presetBank[j*6+n],"Wrong preset packet");
         check(std::count(g.graves.begin(),g.graves.end(),700)==(j==0?4:j==1?7:11),"Preset grave layout");
@@ -3585,7 +3621,7 @@ static void verify(const std::filesystem::path& captures) {
     std::cout<<"Verified Locked and Loaded I-III, fixed seed banks, 44 waves, mower goal and stars.\n";
     sideNode(NodeKind::level,1,16);p.key(VK_RETURN);
     check(g.scene==Scene::chooser && g.seedChoices()==14,"Missing earned seed packets");
-    p.button(Action::seed3);p.button(Action::seed10);wide(L"twinsun-choose.png");
+    selectTestPlants(g);p.button(Action::seed3);p.button(Action::seed10);wide(L"twinsun-choose.png");
     check(g.packetOrder[5]==int(Kind::twinSun),"Twin Sunflower chooser");
     p.key(VK_F1);
     for(int i=11;i<14;++i){
@@ -3658,7 +3694,7 @@ static void verify(const std::filesystem::path& captures) {
         trial.start(13);check(trial.sun==trial.level().sun+25,"Sun Bonus missing on Egypt 10");
         trial.start(14);check(trial.sun==0,"Unexpected conveyor sun");
         trial.profile.prizes&=~1;
-        trial.start(25);trial.offerSeeds();trial.beginDefense();
+        trial.start(25);trial.offerSeeds();selectTestPlants(trial);trial.beginDefense();
         check(trial.scene==Scene::lawn && trial.packetCount==6 && trial.packetSlot(8)<0,"Chooser without Bloomerang");
     }
     for(int j=0;j<3;++j){
@@ -3678,7 +3714,7 @@ static void verify(const std::filesystem::path& captures) {
             auto k=Kind(g.seedAt(i));
             check(k!=Kind::flower && k!=Kind::twinSun && k!=Kind::buster && (j==2 || k!=Kind::iceberg),"Prohibited packet");
         }
-        p.button(Action::seed0);p.button(Action(int(Action::seed0)+g.seedChoices()-1));
+        selectTestPlants(g);p.button(Action::seed0);p.button(Action(int(Action::seed0)+g.seedChoices()-1));
         if(j==2){p.button(Action::seed5);p.button(Action::seed6);}
         check(g.packetSlot(int(Kind::bloomerang))>=0 && g.packetSlot(int(Kind::cabbage))>=0 && g.packetSlot(int(Kind::repeater))>=0,"Chooser exchange");
         wide(j==0?L"stand1-choose.png":j==1?L"stand2-choose.png":L"stand3-choose.png");
@@ -3743,7 +3779,7 @@ static void verify(const std::filesystem::path& captures) {
     auto replayNode=[&](int day){
         auto n=v.region().nodes[v.dayNode(day)];v.atlas.panX=float(n.x);v.atlas.panY=float(n.y);v.limitCamera();p.syncLayout();
         visit(day);p.key(VK_RETURN);
-        check(g.scene==Scene::chooser && g.replayStar() && g.stage==day+3,"Replay selection");
+        check(g.scene==Scene::chooser && g.replayStar() && g.stage==day+3,"Replay selection");selectTestPlants(g);
     };
     replayNode(2);
     wide(L"hold-choose.png");p.button(Action::plantNow);
@@ -3786,16 +3822,16 @@ static void verify(const std::filesystem::path& captures) {
     p.pointer(WM_LBUTTONDOWN,487,591);p.pointer(WM_LBUTTONUP,389,423);
     check(!g.profile.pirateUnlocked && g.profile.balance()==earned,"Cancelled purchase spent stars");
     p.click(487,591);
-    check(g.scene==Scene::map && g.profile.pirateUnlocked && g.profile.balance()==earned-8 && g.profile.coins==coinsAtGate,
+    check(g.scene==Scene::map && g.profile.pirateUnlocked && g.profile.balance()==earned-3 && g.profile.coins==coinsAtGate,
           "Missing star debit or changed coins");
     auto journey=View(temp).game.profile;
-    check(journey.pirateUnlocked && !journey.canCross() && journey.balance()==9 && journey.starCount()==earned,"Gate save did not persist");
+    check(journey.pirateUnlocked && !journey.canCross() && journey.balance()==14 && journey.starCount()==earned,"Gate save did not persist");
     playFrames(103);wide(L"stargate-opening.png");clickStarGate();
     check(!v.atlas.world,"Crossed before animation finished");
     playFrames(159);wide(L"stargate-open.png");clickStarGate();
     check(v.atlas.world==1 && !v.atlas.overview && g.scene==Scene::map,"Gate did not enter Pirate Seas");
     playFrames(104);wide(L"pirate-arrival.png");playFrames(140);wide(L"pirate-gate.png");
-    clickStarGate();check(v.atlas.world==0 && g.scene==Scene::map && g.profile.balance()==9,"Second charge or bad return trip");
+    clickStarGate();check(v.atlas.world==0 && g.scene==Scene::map && g.profile.balance()==14,"Second charge or bad return trip");
     v.worldAction(View::mapNav);wide(L"worlds-unlocked.png");v.worldAction(View::tabBase+1);
     check(v.atlas.world==1 && g.scene==Scene::map,"Unlocked island returned to purchase screen");
     v.worldAction(View::tabBase);playFrames(80);
@@ -4013,7 +4049,7 @@ struct PaceSample {
     View& view;
     int phase=0,titlePaints=0,pausePaints=0;
     Clock::time_point start;
-    std::vector<double> timestamps,dialogue,cinema,tunnel,egypt,mapPan,selector,preview,desert,powerBattle,tombBattle,pairs,pharaoh,twin,belt,fans,melons,stand,flowers,mold,guide,hall,challenge,pirates,flyers,gallery,finalSea;
+    std::vector<double> timestamps,dialogue,cinema,tunnel,egypt,mapPan,selector,preview,desert,powerBattle,tombBattle,pairs,pharaoh,twin,belt,fans,melons,stand,flowers,mold,guide,hall,challenge,pirates,flyers,gallery,finalSea,expertSea;
     int deckSample=0;
     int repeated=0;
     double lastMovie=-1;
@@ -4032,7 +4068,7 @@ struct PaceSample {
         }
         double age=t-stateStart;
         if(g.scene==Scene::story && age>1.8)g.nextLine();
-        if(g.scene==Scene::chooser && age>3.5)g.beginDefense();
+        if(g.scene==Scene::chooser && age>3.5){selectTestPlants(g);g.beginDefense();}
         if(g.scene==Scene::lawn){
             if(g.practicing()){
                 if(age>.7 && g.food && (g.practice==Game::Practice::aim || g.practice==Game::Practice::group || g.practice==Game::Practice::bucket))
@@ -4073,7 +4109,7 @@ static LRESULT CALLBACK paceProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             auto& c=run.view.spriteCache;c.demand=c.called=0;c.demandMs=0;
         }
         if(stressPair && run.phase==21)run.phase=29;
-        if(run.phase==30 && run.deckSample<3){++run.deckSample;run.phase=29;}
+        if(run.phase==30 && run.deckSample<4){++run.deckSample;run.phase=29;}
         switch(++run.phase){
         case 1:SetTimer(hwnd,55,700,nullptr);break;
         case 2:
@@ -4214,7 +4250,9 @@ static LRESULT CALLBACK paceProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             run.start=Clock::now();SetTimer(hwnd,55,7000,nullptr);break;}
         case 30:{
             auto& g=run.view.game;g.profile.pirateUnlocked=true;
-            g.profile.pirateCleared=9;g.start(Game::pirateStage+std::array{1,2,4,9}[run.deckSample]);g.time=160;g.wave=g.level().waves-1;g.launchWave();
+            g.profile.pirateCleared=9;
+            if(run.deckSample==4)g.profile.cannonBest={30000,40000,0};
+            g.start(Game::pirateStage+std::array{1,2,4,9,12}[run.deckSample]);g.time=160;g.wave=g.level().waves-1;g.launchWave();
             for(auto& z:g.zombies)if(!z.swash && z.path<0 && z.crew!=Zombie::turret)z.x-=195;
             if(g.shootingGallery())g.shotsFired=1;
             else for(int t=0;t<45;++t)if(t%9<4){
@@ -4238,7 +4276,7 @@ static LRESULT CALLBACK paceProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         }
         if(run.phase>=19 && run.phase<=30){
             double t=std::chrono::duration<double,std::milli>(Clock::now()-run.start).count();
-            if(t>=500)(run.phase==19?run.pharaoh:run.phase==20?run.twin:run.phase==21?run.belt:run.phase==22?run.fans:run.phase==23?run.melons:run.phase==24?run.stand:run.phase==25?run.flowers:run.phase==26?run.mold:run.phase==27?run.guide:run.phase==28?run.hall:run.phase==29?run.challenge:run.deckSample==3?run.finalSea:run.deckSample==2?run.gallery:run.deckSample?run.pirates:run.flyers).push_back(t);
+            if(t>=500)(run.phase==19?run.pharaoh:run.phase==20?run.twin:run.phase==21?run.belt:run.phase==22?run.fans:run.phase==23?run.melons:run.phase==24?run.stand:run.phase==25?run.flowers:run.phase==26?run.mold:run.phase==27?run.guide:run.phase==28?run.hall:run.phase==29?run.challenge:run.deckSample==4?run.expertSea:run.deckSample==3?run.finalSea:run.deckSample==2?run.gallery:run.deckSample?run.pirates:run.flyers).push_back(t);
         }
         if(run.phase==17 || run.phase==18){
             double t=std::chrono::duration<double,std::milli>(Clock::now()-run.start).count();
@@ -4359,9 +4397,9 @@ static void pacingBenchmark(bool late=false,bool lesson=false){
           {"Day 9 final wave",&run.pharaoh},{"Day 10 Repeater barrage",&run.twin},{"Day 11 belt and Bloomerang at 1.5x",&run.belt},
           {"Two Threepeater fans",&run.fans},{"Butter storm and Melon-pult volley",&run.melons},{"Last Stand final wave, Bloomerang pair",&run.stand},
           {"Day 2 flower challenge",&run.flowers},{"Day 4 mold challenge",&run.mold},{"Almanac and animated map",&run.guide},
-          {"Pyramid full collection",&run.hall},{"Pyramid 12 final wave",&run.challenge},{"Pirate Seas Day 2 final wave",&run.flyers},{"Pirate Seas Day 3 final wave",&run.pirates},{"Pirate Seas Day 5 final wave",&run.gallery},{"Pirate Seas Day 10 final wave",&run.finalSea}}){
-        if(stressPair && sample!=&run.belt && sample!=&run.pirates && sample!=&run.flyers && sample!=&run.gallery && sample!=&run.finalSea)continue;
-        if(late && sample!=&run.pharaoh && sample!=&run.twin && sample!=&run.belt && sample!=&run.fans && sample!=&run.melons && sample!=&run.stand && sample!=&run.flowers && sample!=&run.mold && sample!=&run.guide && sample!=&run.hall && sample!=&run.challenge && sample!=&run.pirates && sample!=&run.flyers && sample!=&run.gallery && sample!=&run.finalSea)continue;
+          {"Pyramid full collection",&run.hall},{"Pyramid 12 final wave",&run.challenge},{"Pirate Seas Day 2 final wave",&run.flyers},{"Pirate Seas Day 3 final wave",&run.pirates},{"Pirate Seas Day 5 final wave",&run.gallery},{"Pirate Seas Day 10 final wave",&run.finalSea},{"Cannons Away III final wave",&run.expertSea}}){
+        if(stressPair && sample!=&run.belt && sample!=&run.pirates && sample!=&run.flyers && sample!=&run.gallery && sample!=&run.finalSea && sample!=&run.expertSea)continue;
+        if(late && sample!=&run.pharaoh && sample!=&run.twin && sample!=&run.belt && sample!=&run.fans && sample!=&run.melons && sample!=&run.stand && sample!=&run.flowers && sample!=&run.mold && sample!=&run.guide && sample!=&run.hall && sample!=&run.challenge && sample!=&run.pirates && sample!=&run.flyers && sample!=&run.gallery && sample!=&run.finalSea && sample!=&run.expertSea)continue;
         check(sample->size()>40,"Insufficient samples for window pacing");
         std::vector<double> delays;
         for(size_t i=1;i<sample->size();++i)delays.push_back((*sample)[i]-(*sample)[i-1]);

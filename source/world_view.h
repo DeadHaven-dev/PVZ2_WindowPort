@@ -3,7 +3,7 @@
     struct AtlasView {
         int world=0, preview=0, pressed=-1, selected=-1, tab=0;
         Scene parent=Scene::title, under=Scene::map;
-        bool overview=false, moving=false, fromLevel=false;
+        bool overview=false, moving=false, fromLevel=false, worldsFirst=false;
         float panX=0,panY=0,startX=0,startY=0,originX=0,originY=0;
         int width=0,height=0,newGate=-1,newSprout=-1;
         double gateTime=0,sproutTime=0,unlockTime=-1,travelTime=-1;
@@ -82,7 +82,7 @@
         land=std::move(ready.terrain);
     }
     enum MapTarget { nothing=-1, mapExit, mapNav, mapZoom, mapClose, inspect, accept, advanceSpeech, buyGate,
-                     tabBase=10, nodeBase=20 };
+                     cannonMap, previousWorlds, nextWorlds, adventureMap, tabBase=16, nodeBase=32 };
     const WorldInfo& region() const {return worlds[atlas.world];}
     int dayNode(int day) const {
         for(int i=0;i<region().count;++i){
@@ -107,9 +107,13 @@
         atlas.panY=std::clamp(atlas.panY,384.f,atlas.height-384.f);
     }
     int nextIsland() const {return std::min(Game::pirateCount,game.profile.pirateCleared+1);}
-    void focusWorld(int index,bool overview){
+    void focusWorld(int index,bool overview,bool remember=true){
+        game.harbor=index==1;
         if(index)game.mapRevealAt=-1;
         atlas.world=atlas.tab=index;atlas.overview=overview;atlas.selected=nothing;
+#ifdef PVZ_JOINED
+        if(remember && game.scene==Scene::map)game.profile.adventure.lastWorld=index+1;
+#endif
         atlas.moving=false;atlas.pressed=nothing;atlas.newGate=atlas.newSprout=-1;
         atlas.unlockTime=atlas.travelTime=-1;book.visible=false;
         if(!index)acceptAtlas();
@@ -120,15 +124,20 @@
         limitCamera();
     }
     void openAtlas(Scene parent,bool universe=false){
-        atlas.parent=parent;atlas.fromLevel=false;
+        atlas.parent=parent;atlas.fromLevel=false;atlas.worldsFirst=universe;
         if(game.scene!=Scene::map)game.enterMap();
-        focusWorld(game.pirateDay() && !universe?1:0,false);
-        if((game.sideGame() || game.pyramidDay()) && !universe){
+        focusWorld(game.pirateDay() && !universe?1:0,false,!universe);
+        if((game.sideGame() || game.pyramidDay() || game.cannonChallenge()) && !universe){
             for(int i=0;i<region().count;++i)if(region().nodes[i].sideStage==game.stage){
                 atlas.panX=float(region().nodes[i].x);atlas.panY=float(region().nodes[i].y);limitCamera();break;
             }
         }
-        if(universe)game.scene=Scene::universe;
+        if(universe){
+            game.scene=Scene::universe;
+#ifdef PVZ_JOINED
+            atlas.tab=game.profile.adventure.lastWorld-1;
+#endif
+        }
     }
     void changeZoom(bool overview,float x=512,float y=384){
         if(game.scene!=Scene::map || game.mapLine>=0 || atlas.selected>=0 || overview==atlas.overview)return;
@@ -140,13 +149,30 @@
         limitCamera();
         game.cues.push_back(Cue::zoomUp);
     }
+#ifdef PVZ_JOINED
+    static constexpr int worldCount=adventure::worldCount;
+    static constexpr int atlasPages=(worldCount+3)/4;
+    int worldPage() const {return atlas.tab/4;}
+    int pageStart() const {return worldPage()*4;}
+    RectF pageBox(int dir) const {return {dir<0?350.f:604.f,677,70,70};}
+    RectF adventureBox() const {return {424+fieldShift(),7,222,54};}
+    RectF previewAdventure() const {return {594,558,206,65};}
+#else
+    static constexpr int worldCount=4;
+    int pageStart() const {return 0;}
+#endif
+    int pageEnd() const {return std::min(worldCount,pageStart()+4);}
     RectF islandBox(int index) const {
         float pitch=std::min(321.f,(1004+fieldShift()*2)/4);
-        return {512+(index-2)*pitch,82,pitch,620};
+        float center=(pageEnd()-pageStart())*.5f;
+        return {512+(index-pageStart()-center)*pitch,82,pitch,590};
     }
     RectF menuRect() const {return {16-fieldShift(),10,113,48};}
     RectF zoomRect() const {return {934+fieldShift(),683,68,65};}
     RectF navRect() const {return {22-fieldShift(),683,68,65};}
+    RectF cannonBox() const {return {730+fieldShift(),686,184,59};}
+    bool hasCannons() const {return atlas.world==1 && game.available(Game::cannonStage);}
+    int medals() const {return int(game.profile.medal(0))+game.profile.medal(1)+game.profile.medal(2);}
     RectF tabRect(int i) const {return {512+(i-2)*86.f+5,676,76,78};}
     #include "almanac.h"
     int worldHit(float x,float y) const {
@@ -154,6 +180,9 @@
         if(game.scene==Scene::worldPreview){
             if(RectF(802,67,68,68).Contains(x,y))return mapClose;
             if(purchasePanel() && buyGateBox().Contains(x,y))return buyGate;
+#ifdef PVZ_JOINED
+            if(atlas.preview==1 && previewAdventure().Contains(x,y))return adventureMap;
+#endif
             if(inspectBox().Contains(x,y))return inspect;
             return nothing;
         }
@@ -165,12 +194,21 @@
         }
         if(menuRect().Contains(x,y))return mapExit;
         if(game.scene==Scene::universe){
-            for(int i=0;i<4;++i)if(islandBox(i).Contains(x,y))return tabBase+i;
+#ifdef PVZ_JOINED
+            if(pageBox(-1).Contains(x,y))return previousWorlds;
+            if(pageBox(1).Contains(x,y))return nextWorlds;
+            if(y>=640)return nothing;
+#endif
+            for(int i=pageStart();i<pageEnd();++i)if(islandBox(i).Contains(x,y))return tabBase+i;
             return nothing;
         }
+#ifdef PVZ_JOINED
+        if(adventureBox().Contains(x,y))return adventureMap;
+#endif
         if(hasBook() && bookBox().Contains(x,y))return bookOpen;
         if(navRect().Contains(x,y))return mapNav;
         if(zoomRect().Contains(x,y))return mapZoom;
+        if(hasCannons() && cannonBox().Contains(x,y))return cannonMap;
         for(int i=0;i<4;++i)if(tabRect(i).Contains(x,y))return tabBase+i;
         float best=1.f;
         int hit=nothing;
@@ -246,13 +284,13 @@
         }
         overlay(mapStar,{q.X-31*scale,q.Y-15*scale,36*scale,36*scale});
         auto saved=g.Save();g.TranslateTransform(q.X,q.Y);g.ScaleTransform(scale,scale);
-        outlined(g,std::to_wstring(worlds[1].cost),{-3,-22,38,46},27,Color::White);
+        outlined(g,std::to_wstring(Profile::passageCost),{-3,-22,38,46},27,Color::White);
         g.Restore(saved);
         if(game.profile.canCross() && game.mapLine<0)actor(nodeArrow,game.time,q.X,q.Y-144*scale,false,scale);
     }
     void showWorld(int index,bool gate=false){
         if(index==1 && game.profile.pirateUnlocked){
-            focusGate(1,false);game.cues.push_back(Cue::dissolve);return;
+            game.scene=Scene::map;focusWorld(1,false);game.cues.push_back(Cue::dissolve);return;
         }
         if(index==0){
             game.scene=Scene::map;focusWorld(0,false);
@@ -265,15 +303,15 @@
     void closeWorld(){
         if(game.scene==Scene::worldPreview){game.scene=atlas.under;return;}
         if(atlas.selected>=0){atlas.selected=nothing;return;}
-        if(game.scene==Scene::universe && atlas.parent!=Scene::days){game.scene=Scene::map;return;}
-        if(game.scene==Scene::map && (atlas.world || atlas.parent==Scene::days)){
+        if(game.scene==Scene::universe && !atlas.worldsFirst){game.scene=Scene::map;return;}
+        if(game.scene==Scene::map && (atlas.world || atlas.worldsFirst)){
             game.scene=Scene::universe;atlas.tab=atlas.world;return;
         }
         if(atlas.parent==Scene::days)game.scene=Scene::days;
         else game.goHome();
     }
     bool canClaim(const MapNode& n) const {
-        return n.branch>=0 && game.profile.gate(n.branch) && !game.profile.prize(n.branch) &&
+        return !atlas.world && n.branch>=0 && game.profile.gate(n.branch) && !game.profile.prize(n.branch) &&
                (n.kind==NodeKind::plant || n.kind==NodeKind::upgrade);
     }
     bool canUnlock(const MapNode& n) const {
@@ -282,6 +320,11 @@
     void confirmMapChoice(){
         if(atlas.selected<0)return;
         auto& n=region().nodes[atlas.selected];
+        if(atlas.world==1 && n.sideStage && playable(n)){
+            atlas.selected=nothing;atlas.fromLevel=true;
+            game.loadDay(n.sideStage);game.cues.push_back(Cue::mapLevel);
+            return;
+        }
         if(canUnlock(n)){
             game.profile.gateMask|=1<<n.branch;atlas.newGate=n.branch;atlas.gateTime=game.time;
             game.cues.push_back(Cue::gateUp);game.cues.push_back(Cue::gateOpen);
@@ -343,6 +386,7 @@
         }
     }
     bool playable(const MapNode& n) const {
+        if(atlas.world==1 && n.sideStage)return game.available(n.sideStage);
         if(atlas.world==1)return n.kind==NodeKind::level && n.value>0 && n.value<=Game::pirateCount && game.available(Game::pirateStage+n.value-1);
         if(n.sideStage)return !atlas.world && game.available(n.sideStage);
         return !atlas.world && n.kind==NodeKind::level && n.value>=1 && game.available(n.value+3);
@@ -353,7 +397,9 @@
             atlas.panX=float(n.x);atlas.panY=float(n.y);
             changeZoom(false);return;
         }
-        if(playable(n)){
+        if(atlas.world==1 && n.branch==5){
+            atlas.selected=i;game.cues.push_back(n.sideStage && !playable(n)?Cue::deny:Cue::mapPrize);
+        }else if(playable(n)){
             atlas.fromLevel=true;atlas.selected=nothing;
             if(n.sideStage==Game::pyramidStage)game.openPyramid();
             else game.loadDay(atlas.world==1?Game::pirateStage+n.value-1:n.sideStage?n.sideStage:n.value+3);
@@ -371,6 +417,28 @@
         }
     }
     void worldAction(int target){
+#ifdef PVZ_JOINED
+        if(target==previousWorlds || target==nextWorlds){
+            atlas.tab=4*((worldPage()+(target==nextWorlds?1:atlasPages-1))%atlasPages);
+            game.cues.push_back(Cue::click);return;
+        }
+        if(target==adventureMap){
+            destination=(game.scene==Scene::worldPreview?atlas.preview:atlas.world)+1;
+            game.profile.adventure.lastWorld=destination;
+            return;
+        }
+        // All eleven main cards share the 13.6.3 route. Inside a classic
+        // story the first two quick tabs still connect its original maps.
+        if(target>=tabBase && target<tabBase+worldCount &&
+           (game.scene==Scene::universe || target>=tabBase+2)){
+            // The four quick tabs on the story map predate Frostbite and Lost City.
+            int index=target-tabBase;
+            if(game.scene==Scene::map && index==3)index=5;
+            atlas.tab=index;game.scene=Scene::universe;
+            game.profile.adventure.lastWorld=destination=index+1;
+            return;
+        }
+#endif
         if(target>=bookOpen)bookAction(target);
         else if(target>=nodeBase)visitNode(target-nodeBase);
         else if(target>=tabBase)showWorld(target-tabBase);
@@ -383,6 +451,18 @@
         case mapNav:
             atlas.tab=atlas.world;game.scene=Scene::universe;game.cues.push_back(Cue::universeUp);break;
         case mapZoom:changeZoom(!atlas.overview);break;
+        case cannonMap:
+            if(hasCannons()){
+                int target=Game::cannonStage+std::min(2,medals());
+                atlas.overview=false;
+                for(int i=0;i<region().count;++i){
+                    const auto& n=region().nodes[i];
+                    if(n.sideStage!=target)continue;
+                    atlas.panX=float(n.x);atlas.panY=float(n.y)+75;limitCamera();
+                    visitNode(i);break;
+                }
+            }
+            break;
         case inspect:
             if(worlds[atlas.preview].terrain){
                 game.scene=Scene::map;focusWorld(atlas.preview,true);game.cues.push_back(Cue::dissolve);
@@ -435,14 +515,25 @@
         else if(game.scene==Scene::worldPreview){
             if(enter)worldAction(inspect);
             if(key=='U' && purchasePanel())worldAction(buyGate);
+#ifdef PVZ_JOINED
+            if(key=='B' && atlas.preview==1)worldAction(adventureMap);
+#endif
         }
         else if(atlas.selected>=0){if(enter)worldAction(accept);}
         else if(game.scene==Scene::universe){
-            if(key==VK_LEFT)atlas.tab=(atlas.tab+3)%4;
-            if(key==VK_RIGHT || key==VK_TAB)atlas.tab=(atlas.tab+1)%4;
+#ifdef PVZ_JOINED
+            if(key=='C' && atlas.tab<2){showWorld(atlas.tab);focus=0;sync();return;}
+            if(key==VK_PRIOR || key==VK_NEXT)worldAction(key==VK_NEXT?nextWorlds:previousWorlds);
+#endif
+            if(key==VK_LEFT)atlas.tab=(atlas.tab+worldCount-1)%worldCount;
+            if(key==VK_RIGHT || key==VK_TAB)atlas.tab=(atlas.tab+1)%worldCount;
             if(enter)worldAction(tabBase+atlas.tab);
         }else{
             if(key==VK_TAB)worldAction(mapNav);
+#ifdef PVZ_JOINED
+            if(key=='B')worldAction(adventureMap);
+#endif
+            if(key=='C' && hasCannons())worldAction(cannonMap);
             if(key=='P' && !atlas.world){
                 atlas.overview=false;
                 for(int i=0;i<region().count;++i)if(region().nodes[i].sideStage==Game::pyramidStage){
@@ -490,7 +581,7 @@
                     if(!open && !atlas.overview)
                         outlined(g,std::to_wstring(n.value),{x-37,y-56,74,47},26,Color(255,222,225,201));
                 }
-                if(!crossing(atlas.world,n) && n.branch<0 && n.cost>0 && (n.kind==NodeKind::key_gate || n.kind==NodeKind::star_gate)){
+                if(atlas.world!=1 && !crossing(atlas.world,n) && n.branch<0 && n.cost>0 && (n.kind==NodeKind::key_gate || n.kind==NodeKind::star_gate)){
                     int keys[]={mapIconKeyEgypt,mapIconKeyPirate,mapIconKeyCowboy};
                     fit(g,n.kind==NodeKind::star_gate?mapStar:keys[atlas.world],{x-31,y-15,36,36});
                     outlined(g,std::to_wstring(n.cost),{x-3,y-22,38,46},27,Color::White);
@@ -514,6 +605,24 @@
             if(phase<a.seconds)actor(a.clip,phase,q.X,q.Y,false,z,false);
         }
         if(!atlas.world){firstPathNodes(screen,z);sideNodes(screen,z);}
+        if(atlas.world==1)for(int i=0;i<w.count;++i){
+            auto& n=w.nodes[i];if(n.branch!=5)continue;
+            auto q=mapPosition(n.x,n.y);
+            if(n.kind==NodeKind::key_gate)actor(hasCannons()?seaGateUnlocked:seaGateLocked,game.time,q.X,q.Y+29*z,false,z,false);
+            else if(n.kind==NodeKind::upgrade){
+                if(game.profile.medal(2))overlay(earnedStar,{q.X-27*z,q.Y-46*z,54*z,54*z});
+                else overlay(seaFlag,{q.X-35*z,q.Y-76*z,70*z,89*z});
+            }else{
+                int index=n.sideStage-Game::cannonStage;
+                bool won=game.profile.medal(index);
+                actor(won?nodeFinished:playable(n)?nodeLight:nodeLocked,game.time,q.X,q.Y,false,z);
+                auto save=screen.Save();
+                screen.TranslateTransform(q.X,q.Y);screen.ScaleTransform(z,z);
+                outlined(screen,index==0?L"I":index==1?L"II":L"III",{-37,playable(n)?-26.f:-56.f,74,45},26,Color::White);
+                screen.Restore(save);
+                if(won)overlay(earnedStar,{q.X-20*z,q.Y-63*z,40*z,40*z});
+            }
+        }
         if(atlas.world==1)for(int day=1;day<=Game::pirateCount;++day){
             auto& n=w.nodes[dayNode(day)];
             auto q=mapPosition(n.x,n.y);
@@ -589,8 +698,12 @@
     }
 
     Surface islandLabels,mapDialog;
-    int labeledStars=-1;
-    using DialogKey=std::tuple<Scene,int,int,int,int,bool,bool,int,int,int,int,int,int,bool>;
+#ifdef PVZ_JOINED
+    int labeledPage=-1;
+#else
+    int labeledStars=-1,labeledIslands=-1;
+#endif
+    using DialogKey=std::tuple<Scene,int,int,int,int,bool,bool,int,int,int,int,int,int,bool,int,std::array<int,3>,bool>;
     std::optional<DialogKey> dialogKey;
 
     void compositeMapLayer(const Surface& layer,float top=0,float bottom=768){
@@ -607,6 +720,44 @@
     void universe(){
         worldBackdrop();
         int hover=keyboard?tabBase+atlas.tab:worldHit(mouseX,mouseY);
+#ifdef PVZ_JOINED
+        for(int i=pageStart();i<pageEnd();++i){
+            auto box=islandBox(i);bool hot=hover==tabBase+i;
+            float shift=float(6*std::sin(game.time*1.63+i*1.5))-(hot?10:0);
+            float x=box.X+box.Width/2,width=std::min(box.Width-6,300.f);
+            if(hot)overlay(mapWorldSelected,{x-width*.62f,285-width*.62f,width*1.24f,width*1.24f});
+            overlay(31001+i,{x-width/2,139+shift,width,441});
+        }
+        for(int dir:{-1,1}){
+            auto r=pageBox(dir);
+            if(atlas.pressed==(dir<0?previousWorlds:nextWorlds))r.Y+=4;
+            overlay(dir<0?31012:31013,r);
+        }
+        auto& p=game.profile;
+        if(labeledPage!=worldPage() ||
+           islandLabels.width!=framebuffer.width || islandLabels.height!=framebuffer.height){
+            labeledPage=worldPage();
+            islandLabels.resize(framebuffer.width,framebuffer.height);
+            Graphics g(islandLabels.bitmap.get());quality(g);g.Clear(Color(0,0,0,0));position(g,viewport);
+            for(int i=pageStart();i<pageEnd();++i){
+                auto box=islandBox(i);float x=box.X+box.Width/2;
+                auto name=adventure::worldName(i+1);
+                float size=std::min(35.f,box.Width*1.65f/std::wcslen(name));
+                outlined(g,name,{box.X,75,box.Width,65},size,Color(255,255,242,182));
+                auto stats=adventure::worldStats(i+1,p.adventure.wins);
+                auto days=std::to_wstring(stats.won)+L" / "+std::to_wstring(stats.total)+L" days";
+                overlayOn(islandLabels,mapStarBank,{x-90,593,180,47},false);
+                label(g,days,{x-88,587,176,56},26);
+            }
+            for(int j=0;j<atlasPages;++j){
+                SolidBrush dot(j==worldPage()?Color(255,255,217,81):Color(210,165,188,200));
+                float size=j==worldPage()?19.f:13.f;
+                g.FillEllipse(&dot,512.f+(j-1)*42-size/2,712.f-size/2,size,size);
+            }
+        }
+        compositeMapLayer(islandLabels,70,145);
+        compositeMapLayer(islandLabels,580,735);
+#else
         for(int i=0;i<4;++i){
             const auto& info=worlds[i];auto box=islandBox(i);
             bool hot=hover==tabBase+i;
@@ -617,15 +768,21 @@
             overlay(info.art,{x-width/2,105+shift,width,535});
             if(i && (i!=1 || !game.profile.pirateUnlocked))overlay(worldLockLarge,{x-26,360+shift,52,69});
         }
-        if(labeledStars!=game.profile.starCount() || islandLabels.width!=framebuffer.width || islandLabels.height!=framebuffer.height){
+        if(labeledStars!=game.profile.starCount() || labeledIslands!=game.profile.pirateCleared ||
+           islandLabels.width!=framebuffer.width || islandLabels.height!=framebuffer.height){
             labeledStars=game.profile.starCount();
+            labeledIslands=game.profile.pirateCleared;
             islandLabels.resize(framebuffer.width,framebuffer.height);
             Graphics g(islandLabels.bitmap.get());quality(g);g.Clear(Color(0,0,0,0));position(g,viewport);
             for(int i=0;i<4;++i){
                 const auto& info=worlds[i];auto box=islandBox(i);
                 float x=box.X+box.Width/2;
                 outlined(g,info.name,{box.X-7,75,box.Width+14,65},box.Width<260?31.f:36.f,Color(255,255,242,182));
-                if(i==3)title(g,L"Coming Soon",{x-116,633,232,57},30);
+                if(i>=2)title(g,L"Coming Soon",{x-116,633,232,57},30);
+                else if(i==1){
+                    overlayOn(islandLabels,mapStarBank,{x-93,644,186,48},false);
+                    label(g,std::to_wstring(labeledIslands)+L" / "+std::to_wstring(Game::pirateCount)+L" days",{x-90,638,180,58},27);
+                }
                 else{
                     overlayOn(islandLabels,mapStarBank,{x-72,644,144,48},false);
                     overlayOn(islandLabels,mapStar,{x-87,637,60,60});
@@ -635,14 +792,34 @@
         }
         compositeMapLayer(islandLabels,70,145);
         compositeMapLayer(islandLabels,625,704);
+#endif
     }
     void worldBar(Graphics& g,bool wide){
         float edge=fieldShift();
         overlay(mapTopBarFade,{-edge,0,1024+edge*2,78},false);
         auto menu=menuRect();
         overlay(atlas.pressed==mapExit?mapMenuDown:mapMenu,menu);
-        label(g,wide || atlas.world || atlas.parent==Scene::days?L"Back":L"Menu",menu,25,Color(255,35,49,42));
-        title(g,wide?L"Worlds":region().name,{157-edge,1,505+edge,64},36);
+        label(g,wide || atlas.world || atlas.worldsFirst?L"Back":L"Menu",menu,25,Color(255,35,49,42));
+#ifdef PVZ_JOINED
+        if(wide){
+            title(g,L"Worlds",{285,1,454,64},39);
+            label(g,name(),{143-edge,3,145+edge,60},23);
+        }else{
+            title(g,region().name,{138-edge,1,276+2*edge,64},32);
+            if(game.mapLine<0){
+                auto box=adventureBox();
+                buttonSkin(g,atlas.pressed==adventureMap?buttonPurpleDown:buttonPurple,box);
+                label(g,L"Adventure",box,26);
+            }
+        }
+#else
+        if(!wide && atlas.world==1 && game.profile.pirateUnlocked){
+            int day=nextIsland();
+            std::wstring route=game.profile.pirateCleared>=Game::pirateCount?L"All 10 days complete":
+                L"Day "+std::to_wstring(day)+L"  \u00b7  "+(day==5?L"Cannons Away!":day==10?L"Final battle":L"Pirate Seas");
+            title(g,route,{157-edge,1,505+edge,64},32);
+        }else title(g,wide?L"Worlds":region().name,{157-edge,1,505+edge,64},36);
+#endif
         float right=1024+edge;
         if(!wide){
             static constexpr int key[]={mapIconKeyEgypt,mapIconKeyPirate,mapIconKeyCowboy};
@@ -659,6 +836,11 @@
         if(wide || game.mapLine>=0)return;
         overlay(atlas.pressed==mapNav?mapWorldnavButtonDown:mapWorldnavButton,navRect());
         if(hasBook())overlay(atlas.pressed==bookOpen?bookButtonDown:bookButton,bookBox());
+        if(hasCannons()){
+            auto box=cannonBox();
+            buttonSkin(g,atlas.pressed==cannonMap?buttonGreenDown:buttonGreen,box);
+            outlined(g,L"Cannons  "+std::to_wstring(medals())+L"/3",box,23,Color::White);
+        }
         overlay(atlas.overview?(atlas.pressed==mapZoom?mapZoomInDown:mapZoomIn):
             (atlas.pressed==mapZoom?mapZoomOutDown:mapZoomOut),zoomRect());
         overlay(mapNavbarLeft,{307,683,40,65},false);
@@ -686,9 +868,9 @@
         panel(g,{211,221,369,417},Color(190,24,19,28),Color(224,22,18,28),Color(156,240,197,123),17);
         outlined(g,w.name,{199,210,392,79},43,Color(255,255,230,145));
         label(g,w.description,{228,279,335,163},23,Color::White,true,StringAlignmentCenter,true);
-        if(w.cost){
+        if(atlas.preview==1){
             overlayOn(mapDialog,previewStar,{316,446,57,55});
-            title(g,std::to_wstring(w.cost)+L" Stars",{370,446,133,56},30);
+            title(g,std::to_wstring(Profile::passageCost)+L" Stars",{370,446,133,56},30);
         }else title(g,L"Coming Soon",{223,446,345,55},30);
         if(purchasePanel()){
             bool enough=game.profile.canCross();
@@ -698,14 +880,22 @@
                 panel(g,buyGateBox(),Color(255,103,113,111),Color(255,54,60,60),Color(255,33,26,25),12);
                 outlined(g,unlockLabel,buyGateBox(),26,Color(255,196,197,185));
             }
-        }else label(g,w.locked,{222,498,344,45},20,Color(255,255,211,133));
+        }else label(g,atlas.preview==1?L"Finish Ancient Egypt Day 11":w.locked,{222,498,344,45},20,Color(255,255,211,133));
         mapButton(g,inspectBox(),w.terrain?L"View Map":L"Back",inspect);
+#ifdef PVZ_JOINED
+        if(atlas.preview==1){
+            auto box=previewAdventure();
+            buttonSkin(g,atlas.pressed==adventureMap?buttonPurpleDown:buttonPurple,box);
+            label(g,L"Adventure",box,26);
+        }
+#endif
     }
     void mapPopup(Graphics& g){
         auto& n=region().nodes[atlas.selected];
         shade(g,130);card(g,{276,257,472,251});
         overlayOn(mapDialog,atlas.pressed==mapClose?worldCloseDown:worldCloseBtn,{684,247,64,63});
         std::wstring name=n.label;
+        if(atlas.world==1 && n.branch==5 && n.kind==NodeKind::key_gate)name=L"Cannons Away";
         if(n.sideStage>=16 && n.sideStage<=18)name=protectNames[n.sideStage-16];
         if(n.sideStage>=19 && n.sideStage<=21)name=presetNames[n.sideStage-19];
         if(n.sideStage>=22 && n.sideStage<=24)name=matchNames[n.sideStage-22];
@@ -716,13 +906,27 @@
         if(n.kind==NodeKind::level && n.value)name=std::wstring(region().name)+L" - Day "+std::to_wstring(n.value);
         title(g,name,{295,271,393,65},31);
         static constexpr int pathArt[]={worldSeedegyptBLOOMERANG,worldSeedegyptGRAVEBUSTER,worldSeedegyptSUNFLOWER_TWIN,extraFoodIcon,bonusSunIcon};
-        if(n.branch>=3 && (canUnlock(n) || n.kind==NodeKind::upgrade))
+        if(atlas.world==1 && n.branch==5)
+            overlayOn(mapDialog,game.profile.medal(n.sideStage?n.sideStage-Game::cannonStage:2)?earnedStar:emptyStar,{309,326,90,90});
+        else if(n.branch>=3 && (canUnlock(n) || n.kind==NodeKind::upgrade))
             overlayOn(mapDialog,pathArt[n.branch],{310,316,94,98});
         else if(canUnlock(n))overlayOn(mapDialog,pathArt[n.branch],{300,331,121,79});
         else if(n.art)overlayOn(mapDialog,n.art,{300,331,121,79});
         else overlayOn(mapDialog,worldLockLarge,{324,330,67,81});
         std::wstring text;
-        if(n.sideStage==Game::pyramidStage)text=L"Complete Ancient Egypt - Day 11 to unlock the Pyramid of Doom.";
+        if(atlas.world==1 && n.branch==5){
+            if(!hasCannons())text=L"Clear Pirate Seas Day 5 to open this optional path.";
+            else if(n.kind==NodeKind::upgrade)text=game.profile.medal(2)?
+                (game.profile.gardenUpgrades?L"Dig up a plant to recover 25% of its sun cost.":L"Shovel Bonus earned. Turn on Garden upgrades to use it."):
+                L"Earn all three cannon medals to unlock a 25% sun refund.";
+            else if(n.kind==NodeKind::key_gate)text=L"Free to enter! Try the three challenges above the gate.";
+            else if(!playable(n))text=L"Earn the previous cannon medal to play this challenge.";
+            else {
+                int i=n.sideStage-Game::cannonStage;
+                text=L"Target  "+std::to_wstring(courses[i+1].target)+L"\nBest  "+std::to_wstring(game.profile.cannonBest[i]);
+            }
+        }
+        else if(n.sideStage==Game::pyramidStage)text=L"Complete Ancient Egypt - Day 11 to unlock the Pyramid of Doom.";
         else if(canUnlock(n) && n.branch==4)text=L"Spend 5 Egyptian Keys to unlock the Sun Bonus and Last Stand?";
         else if(n.kind==NodeKind::upgrade && n.branch==4 && game.profile.gate(4))text=std::wstring(bonusSunText[1]).substr(0,std::wstring(bonusSunText[1]).find(L'\n'));
         else if(n.sideStage>=25 && n.sideStage<=27 && game.profile.gate(4))text=game.profile.prize(4)?L"Earn a star on the previous level.":L"Collect the Sun Bonus first.";
@@ -744,9 +948,12 @@
             else if(needed>0)text=L"Need "+std::to_wstring(needed)+(needed==1?L" more key.":L" more keys.")+L" Win a new day or side level.";
             else text=L"Open the key gate on this path first.";
         }
+        else if(atlas.world==1 && (n.kind!=NodeKind::level || !n.value))
+            text=L"Side path coming soon. No keys needed for the main route.";
         else if(n.kind==NodeKind::key_gate)text=std::to_wstring(n.cost)+(n.cost==1?L" key required":L" keys required");
         else if(n.sideStage==15 && game.profile.gate(0))text=L"Collect Bloomerang first.";
-        else if(atlas.world==1 && game.profile.pirateUnlocked)text=L"Clear the previous day to advance. Days 1 to 10 are available.";
+        else if(atlas.world==1 && game.profile.pirateUnlocked)text=L"Finish Day "+std::to_wstring(nextIsland())+L" to advance along the docks.";
+        else if(atlas.world==1)text=L"Finish Ancient Egypt Day 11 and open the gate with 3 stars.";
         else if(atlas.world)text=region().locked;
         else if(!game.canVisitEgypt())text=L"Finish the tutorial first.";
         else if(n.kind==NodeKind::level && n.value>Game::lastDay && n.value<=game.profile.progress()+1)text=L"This day isn't playable in this build yet.";
@@ -757,12 +964,12 @@
         else if(n.art || n.kind==NodeKind::upgrade)text=L"Clear the path to earn this reward.";
         else text=L"Clear the previous path first.";
         label(g,text,{425,323,294,89},23,Color::White,true,StringAlignmentCenter,true);
-        mapButton(g,{383,422,258,67},canUnlock(n)?L"UNLOCK":canClaim(n)?L"COLLECT":L"OK",accept);
+        mapButton(g,{383,422,258,67},atlas.world==1 && playable(n)?L"PLAY":canUnlock(n)?L"UNLOCK":canClaim(n)?L"COLLECT":L"OK",accept);
     }
     void worldDialog(){
         DialogKey state{game.scene,atlas.world,atlas.preview,atlas.selected,atlas.pressed,
                         game.canVisitEgypt(),game.profile.mapUnlocked,game.profile.progress(),game.profile.keys(),game.profile.gateMask,game.profile.prizes,game.profile.sideStars,
-                        game.profile.balance(),game.profile.pirateUnlocked};
+                        game.profile.balance(),game.profile.pirateUnlocked,game.profile.pirateCleared,game.profile.cannonBest,game.profile.gardenUpgrades};
         if(dialogKey!=state || mapDialog.width!=framebuffer.width || mapDialog.height!=framebuffer.height){
             mapDialog.resize(framebuffer.width,framebuffer.height);
             Graphics g(mapDialog.bitmap.get());quality(g);g.Clear(Color(0,0,0,0));position(g,viewport);

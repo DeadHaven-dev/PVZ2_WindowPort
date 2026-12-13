@@ -1,4 +1,4 @@
-"""Read adventure routing, Pirate Seas Days 1–10 and Wwise playback markers from 1.6.2."""
+"""Read adventure routing, Pirate Seas, Cannons Away and Wwise playback markers from 1.6.2."""
 import io, json, re, struct, subprocess, sys, wave
 import numpy as np
 from pathlib import Path
@@ -23,18 +23,31 @@ class Pirate(Egypt):
         self.header.append("struct Raid {int island,wave,group,count;double gap;};")
         self.raids=[]
         seeds={"threepeater":11,"kernelpult":12,"snapdragon":14,"spikeweed":15,"coconutcannon":16,"springbean":17}
-        for i in range(1,11):
+        courses=[]
+        for i in range(1,14):
             name="pirate"+(str(i) if i>1 else "")
-            records=self.objects("LEVELS\\PIRATE"+str(i))
+            records=self.objects("LEVELS\\PIRATE"+(str(i) if i<=10 else "_CHALLENGE_MINIGAME_"+"ABC"[i-11]))
             self.wave_table(name,records)
             data=records[0]["objdata"]
             reward=seeds.get(data.get("FirstRewardParam"),-1)
             local=aliases(records)
-            assert i in (5,10) or local["PirateSeedBank"]["SelectionMethod"]=="chooser"
+            assert i>=10 or i==5 or local["PirateSeedBank"]["SelectionMethod"]=="chooser"
             assert data["StageModule"]==pirate[0]["objdata"]["StageModule"]
             mode={"MainPath":0,"MiniGame_A":1,"MiniGame_B":2}[data.get("MusicType","MainPath")]
             mask=sum(1<<r for r in local.get("PiratePlanks",{}).get("PlankRows",[]))
-            if i==5:self.target_game(local["CannonMinigame"])
+            if "CannonMinigame" in local:
+                mini=local["CannonMinigame"]
+                assert local["PirateCannonTutorial"]["ShowTutorial"]==(i==5) and mode==2
+                if i==5:
+                    self.target_game(mini)
+                    standard=mini
+                assert all(mini[k]==standard[k] for k in ("ComboBrackets","RowHasCannon","BufferDistance","BaseZombieKillScore"))
+                assert len(mini["Lanes"])==5 and all(mini["RowHasCannon"])
+                for j,lane in enumerate(mini["Lanes"]):
+                    points=lane["SplinePoints"]
+                    self.rows(f"swoop{i}_{j}","FlightPoint",[(p["x"],p["y"]) for p in points])
+                self.rows(name+"Flights","Flock",[(len(lane["SplinePoints"]),f"swoop{i}_{j}") for j,lane in enumerate(mini["Lanes"])])
+                courses.append((name+"Flights",mini["MinScore"],mini["BaseMovementRate"],mini["SlowdownMovementRate"]))
             if i==10:
                 belt=local["ConveyorBelt"]
                 self.rows("seaSeeds","BeltSeed",[(seeds[p["PlantType"]],p.get("MinCount",0),p.get("MaxCount",-1),p["Weight"]) for p in belt["InitialPlantList"]])
@@ -44,6 +57,7 @@ class Pirate(Egypt):
             days.append([name+s for s in ("StageData","Waves","Enemies","Spawns","Events","Interval")]+[mask,reward,mode,"L"+json.dumps(title)])
         self.rows("raids","Raid",self.raids)
         self.rows("deckDays","DeckDay",days)
+        self.rows("courses","Course",courses)
         self.reinforcements()
         key=self.pam("Keys","KEY_PIRATE")
         self.embed("deckKeySpin",".clip",key.clip("idle",self.sprites("Keys"),82)[0])
@@ -69,24 +83,32 @@ class Pirate(Egypt):
             self.strings(tag,keys)
             self.dialogue(tag,keys,[re.sub(r"\{[^}]+\}","",self.lines[k]).strip() for k in keys])
         self.strings("seaTrophy",["AWARD_SCREEN_WORLDTROPHY_PIRATE"])
+        keys=["NARRATIVE_PIRATE_CHALLENGE_MINIGAME_"+part+"_"+n for part in "ABC" for n in ("123" if part=="C" else "12")]
+        for k in keys:self.lines[k]=self.lines[k].replace("\ufffd","\u2026")
+        self.strings("cannonTalk",keys)
+        self.dialogue("cannonTalk",keys,[re.sub(r"\{[^}]+\}","",self.lines[k]).strip() for k in keys])
         for name,key in [("seaActivator","ENDLEVEL_PIRATE_ACTIVATOR"),("seaPaper","NOTES_ZOMBIENOTE_PIRATE")]:
             self.embed(name,".png",self.sprites("LevelCommon")["IMAGE_"+key])
         for name,rows in self.speechTables:self.rows(name,"EgyptSpeech",rows)
 
     def target_game(self,mini):
         self.header.append("struct FlightPoint {double x,y;}; struct Flock {int count;const FlightPoint* path;};")
-        lanes=[]
-        for i,lane in enumerate(mini["Lanes"]):
-            key="swoop"+str(i)
-            points=lane["SplinePoints"]
-            self.rows(key,"FlightPoint",[(p["x"],p["y"]) for p in points])
-            lanes.append((len(points),key))
-        self.rows("flocks","Flock",lanes)
-        self.header.append("struct Streak {int count,multiplier;};")
-        self.rows("combos","Streak",[(p["ZombiesKilled"],p["ScoreMultiplier"]) for p in mini["ComboBrackets"]])
+        self.header.append("struct Course {const Flock* lanes;int target,speed,slow;};")
+        self.header.append("struct Streak {int count,multiplier,r,g,b,voice,first,choices;};")
+        voices=["Play_CrazyDave_"+key for key in ("Short","Scream","Scream2","Crazy")]
+        tiers=[]
+        first=0
+        for p in mini["ComboBrackets"]:
+            color=p["MessageColor"]
+            n=len(p["Exclamations"])
+            assert color["mAlpha"]==255 and n>0
+            tiers.append((p["ZombiesKilled"],p["ScoreMultiplier"],color["mRed"],color["mGreen"],color["mBlue"],
+                          voices.index(p["AudioCue"]),first,n))
+            first+=n
+        self.rows("combos","Streak",tiers)
         self.strings("comboCheers",[s.strip("[]") for p in mini["ComboBrackets"] for s in p["Exclamations"]])
         self.strings("cannonText",["CANNON_TUTORIAL_1","CANNON_TUTORIAL_2","FAILED_CANNON_MINIGAME","WARNING_CANNONMINIGAME_3"])
-        for key in ("BaseMovementRate","SlowdownMovementRate","BufferDistance","MinScore","BaseZombieKillScore","MinRewardGold","MaxRewardGold"):
+        for key in ("BufferDistance","BaseZombieKillScore","MinRewardGold","MaxRewardGold"):
             self.header.append(f"constexpr int flock{key}={mini[key]};")
 
     def reinforcements(self):
@@ -156,7 +178,8 @@ class Pirate(Egypt):
                                   ("Spawns","EgyptSpawn",spawns),("Events","WaveExtras",extras)]:
             self.rows(name+suffix,kind,rows)
         self.header.append(f"constexpr int {name}Interval={flags};")
-        self.header.append("constexpr Stage "+name+"StageData={0,%d,5,%d,%d};"%(len(waves),0 if name in ("pirate5","pirate10") else 6 if name.startswith("pirate") else 4,records[0]["objdata"].get("StartingSun",50)))
+        packets=0 if "CannonMinigame" in names or "ConveyorBelt" in names else 6 if name.startswith("pirate") else 4
+        self.header.append("constexpr Stage "+name+"StageData={0,%d,5,%d,%d};"%(len(waves),packets,records[0]["objdata"].get("StartingSun",50)))
         print(name,len(waves),"waves",len(enemies),"entries",sum(s[1] for s in spawns),"drops")
 
     def score(self,decoder):
@@ -192,9 +215,6 @@ class Pirate(Egypt):
                 if mid not in mapped:mapped[mid]=self.embed("crewWem"+str(mid),".wav",pcm(mid))
             self.header.append("constexpr int fx"+tag+"[]={"+",".join(mapped[i] for i in ids)+"};")
         self.header.append("constexpr int crewSoundIds[]={"+",".join(mapped.values())+"};")
-        for key,mid in [("seaA",345715221),("seaB",150544332)]:
-            assert any(t==11 and struct.unpack_from("<I",d,12)[0]==mid for t,d in nodes.values())
-            self.embed(key,".wav",pcm(mid))
         def raw(i):return nodes[i][1]
         def u(d,i):return struct.unpack_from("<I",d,i)[0]
         # Resolve by the world switch. Some recordings appear on several paths,
@@ -315,6 +335,33 @@ class Pirate(Egypt):
                 wav.setframerate(rate);wav.setnchannels(2);wav.setsampwidth(2)
                 wav.writeframes(np.clip(samples,-32768,32767).astype("<i2").tobytes())
             self.embed(name,".wav",buf.getvalue())
+        # Both minigames have separate PreGame, GameStart and WinGame
+        # branches. The preview and full song share a recording but loop
+        # at different exit markers. The loss branch has no wave accent.
+        for label,root,preview,game,win,loss in (
+                ("seaA",526978534,700535370,678643983,165039856,757484112),
+                ("seaB",775914711,779473974,483098317,508980952,27435839)):
+            tree=raw(root)
+            for code,branch in (("563d4815",u(raw(preview),6)),("8d257550",u(raw(game),6)),("67beb83a",win),("98a99787",loss)):
+                assert bytes.fromhex(code)+struct.pack("<I",branch) in tree
+            at=tree.index(b"\xff\0\0\0\0")
+            grid=struct.unpack_from("<d",tree,at-22)[0]/1000
+            bpm=struct.unpack_from("<f",tree,at-6)[0]
+            ns,source,nt,target,fade,curve,offset,sync=struct.unpack_from("<8I",tree,at+9)
+            assert ns==nt==sync==1 and source==target==0xffffffff and offset==fade and curve==3
+            self.header.append(f"constexpr double {label}Grid={grid:.12g},{label}Beat={60/bpm:.12g},{label}Fade={fade/1000};")
+            short,=tracks(preview)
+            full,=tracks(game)
+            assert u(short,12)==u(full,12) and mark(preview,0x0298df12)==mark(game,0x0298df12)==0
+            rate,samples=read(u(full,12))
+            assert 0<span(preview)<span(game)<=len(samples)/rate
+            write(label+"Select",rate,samples[:round(rate*span(preview))])
+            write(label,rate,samples[:round(rate*span(game))])
+            end,=tracks(win)
+            self.embed(label+"Win",".wav",pcm(u(end,12)))
+            lost,=tracks(loss)
+            assert u(lost,12)==285883544 and abs(struct.unpack_from("<d",lost,41)[0]-mark(loss,0x0298df12))<.01
+        self.embed("seaMiniLoss",".wav",pcm(285883544))
         for label,segments in (("deckChoose",[784151656,1018403097]),("deckBattle",[1034068410]),("deckFinal",[726023268])):
             chunks=[]
             for k in segments:

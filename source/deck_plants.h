@@ -4,7 +4,8 @@
     std::vector<Breath> flames;
     bool snapTarget(int t,const Zombie& z,bool power) const {
         using namespace gameData;
-        if(z.hp<=0 || z.swingAge>=0 || z.lift>0 || std::abs(t/9-z.row)>1)return false;
+        if(z.hp<=0 || z.swingAge>=0 || z.lift>0 || std::abs(t/9-z.row)>1 ||
+           (z.crew==Zombie::parrot && z.perch<0))return false;
         auto body=triggerBody(t,z);
         return body.x+body.w>=0 && body.x<(power?snapFoodRange:snapRange);
     }
@@ -71,7 +72,7 @@
         int ticks=std::min(int(spikeBoost/spikeTick),int((p.boost+1.e-7)/spikeTick));
         double move=spikeSpeed*cell*dt;
         for(auto& z:zombies)if(groundedAt(t,z) && z.swingAge<0 && !inStorm(z) && z.x<=left+9*cell){
-            z.x+=std::clamp(cx(t)-z.x,-move,move);
+            if(z.crew!=Zombie::turret)z.x+=std::clamp(cx(t)-z.x,-move,move);
             z.eating=false;
             if(ticks>p.released)strike(z,spikeFoodDamage*(ticks-p.released));
         }

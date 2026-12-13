@@ -3,7 +3,26 @@
     std::vector<Zombie> boarding;
     struct Coconut {double x,speed,age;int row;bool big;};
     std::vector<Coconut> coconuts;
+    struct CannonAward {double x,age;int row,points,tier,cheer;};
+    std::vector<CannonAward> cannonAwards;
     int galleryScore=0,shotsFired=0;
+    void scoreBlast(double x,int row,int kills){
+        using namespace gameData;
+        if(!kills)return;
+        int tier=-1,cheer=-1,multiplier=1;
+        for(int i=0;i<int(std::size(combos));++i)if(kills>=combos[i].count)tier=i;
+        if(tier>=0){
+            auto a=combos[tier];
+            multiplier=a.multiplier;
+            // Cosmetic variation must not alter the next shot or the waves.
+            cheer=a.first+(shotsFired+wave+row)%a.choices;
+            constexpr Cue voices[]={Cue::cheerShort,Cue::cheerShout,Cue::cheerShout2,Cue::cheerCrazy};
+            cues.push_back(voices[a.voice]);
+        }
+        int points=kills*flockBaseZombieKillScore*multiplier;
+        galleryScore+=points;
+        cannonAwards.push_back({x,0,row,points,tier,cheer});
+    }
     bool openWater(int row,double x) const {return pirateDay() && !plank(row) && x>cx(gameData::landingColumn)+.5*cell;}
     void seaEffect(int row,double x,int id,double duration,double dy=0){
         Effect e{row,x,0,true};
@@ -14,7 +33,7 @@
         switch(type){
         case 11:
             if(shootingGallery()){
-                z.path=z.row;z.pathDistance=-ordinal*flockBufferDistance;z.x=left+(flocks[z.path].path[0].x-200-z.pathDistance)*boardUnit;
+                z.path=z.row;z.pathDistance=-ordinal*flockBufferDistance;z.x=left+(course().lanes[z.path].path[0].x-200-z.pathDistance)*boardUnit;
             }break;
         case 12:z.crew=Zombie::roller;z.barrel=barrelHitpoints;break;
         case 13:z.crew=Zombie::turret;z.hp=boatHitpoints;z.cool=-boatTimeToWalkInToPosition;z.startX=z.x;
@@ -62,11 +81,11 @@
     // The five paths use board coordinates, not tile indices. Sample arc
     // length just once so tightly curved sections keep their authored speed.
     struct FlightSample {double x,y,d;};
-    static const std::vector<FlightSample>& curve(int laneIndex){
+    const std::vector<FlightSample>& curve(int laneIndex) const {
         static const auto paths=[](){
-            std::array<std::vector<FlightSample>,5> result;
-            for(int i=0;i<5;++i){
-                auto lane=gameData::flocks[i];auto& line=result[i];
+            std::array<std::vector<FlightSample>,5*std::size(gameData::courses)> result;
+            for(int i=0;i<int(result.size());++i){
+                auto lane=gameData::courses[i/5].lanes[i%5];auto& line=result[i];
                 auto p=lane.path;
                 line.push_back({p[0].x,p[0].y,0});
                 for(int j=0;j+1<lane.count;++j)for(int f=1;f<=32;++f){
@@ -81,13 +100,13 @@
             }
             return result;
         }();
-        return paths[laneIndex];
+        return paths[5*courseIndex()+laneIndex];
     }
     void followCurve(Zombie& z,double dt){
         using namespace gameData;
         const auto& path=curve(z.path);
-        bool lesson=!shotsFired && !deckReplay && !wave;
-        z.pathDistance+=dt*(lesson?flockSlowdownMovementRate:flockBaseMovementRate);
+        bool lesson=!shotsFired && cannonLesson() && !wave;
+        z.pathDistance+=dt*(lesson?course().slow:course().speed);
         if(lesson)z.pathDistance=std::min(z.pathDistance,185.-(z.id-1)*flockBufferDistance);
         auto it=std::lower_bound(path.begin(),path.end(),z.pathDistance,[](const auto& p,double d){return p.d<d;});
         if(it==path.end()){z.hp=0;z.powerKill=true;return;}
@@ -151,10 +170,22 @@
             return z.perch==t && z.actionTime>0 && z.hp>0;
         });
     }
+    // A parrot claims the plant it selected, never the next occupant of
+    // the tile. A leaf can rescue a plant even as the lift starts.
+    void releasePerch(Zombie& bird){
+        bird.perch=-1;bird.cool=gameData::birdReturningToCaptainWaitTime;
+        bird.airY=900;bird.actionTime=0;
+    }
+    void rescuePlant(int t){
+        if(pirateDay())for(auto& z:zombies)if(z.perch==t)releasePerch(z);
+    }
     void parrotStep(Zombie& z,double dt){
         using namespace gameData;
         z.phase+=dt;
         if((z.wingClock-=dt)<=0){z.wingClock=.2;cues.push_back(Cue::parrotWings);}
+        if(z.perch>=0 && (plants[z.perch].kind==Kind::none || plants[z.perch].boost>=0)){
+            releasePerch(z);return;
+        }
         if(z.perch>=0 && z.phase<z.travelTime){
             double u=z.phase/z.travelTime;
             z.x=z.startX+(cx(z.perch)-z.startX)*u;
@@ -169,7 +200,7 @@
                 if(z.airY<cy(z.perch)+130)return;
                 p={};
             }
-            z.perch=-1;z.cool=birdReturningToCaptainWaitTime;z.airY=900;
+            releasePerch(z);return;
         }
         if((z.cool-=dt)>0)return;
         for(auto& a:zombies)if(a.id==z.owner && a.hp>0){
@@ -221,7 +252,7 @@
         if(p.timer<=0 && p.motion<=0 && p.boost<0 && !carried(t)){
             p.motion=gameData::cocoAttackDuration;p.released=0;
             p.timer=gameData::cocoWait;
-            if(shootingGallery() && ++shotsFired==1 && !deckReplay)message(gameData::cannonText[1],3);
+            if(shootingGallery() && ++shotsFired==1 && cannonLesson())message(gameData::cannonText[1],3);
         }
         return true;
     }
@@ -254,12 +285,7 @@
                     strike(z,ball.big?bigNutSplash:&z==first?nutDirect:nutSplash);
                     if(z.hp<=0)++kills;
                 }
-                if(shootingGallery()){
-                    int mul=1;
-                    for(auto a:combos)if(kills>=a.count)mul=a.multiplier;
-                    galleryScore+=kills*flockBaseZombieKillScore*mul;
-                    if(mul>1){message(comboCheers[3*(mul-2)+std::uniform_int_distribution<int>(0,2)(random)],1.6);cues.push_back(Cue::dave);}
-                }
+                if(shootingGallery())scoreBlast(at,ball.row,kills);
                 int col=std::clamp(int((at-left)/cell),0,8);
                 for(int i=0;i<45;++i)if(graves[i] && std::abs(i%9-col)<=1 && std::abs(i/9-ball.row)<=1)
                     damageGrave(i,ball.big?bigNutSplash:nutSplash);
@@ -274,7 +300,8 @@
         auto& p=plants[t];
         if(power?(p.released || p.boost<beanJump):p.timer>0)return;
         bool sprung=false;
-        for(auto& z:zombies)if(z.hp>0 && !z.gull && z.crew!=Zombie::parrot && !z.hang && z.lift<=0 && z.swingAge<0 && !inStorm(z) && z.x<left+9*cell){
+        for(auto& z:zombies)if(z.hp>0 && !z.gull && z.crew!=Zombie::parrot && z.crew!=Zombie::turret &&
+                                !z.hang && z.lift<=0 && z.swingAge<0 && !inStorm(z) && z.x<left+9*cell){
             if(!power){
                 if(z.row!=t/9)continue;
                 auto b=triggerBody(t,z);

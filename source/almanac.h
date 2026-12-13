@@ -4,7 +4,7 @@
         bool visible=false;
         int tab=0;
         std::array<int,3> selected{4,0,0};
-        int count() const {return tab==0?int(std::size(bookPlants)):tab==1?int(std::size(bookZombies)):2;}
+        int count() const {return tab==0?int(std::size(bookPlants)):tab==1?int(std::size(bookZombies)):3;}
         int item() const {return selected[tab];}
         int path() const {
             if(tab==2)return 3+item();
@@ -30,7 +30,10 @@
             if(seedArt[i][state].scale!=viewport.scale){packetImage(i,state);return;}
         }
     }
-    using PageKey=std::tuple<int,int,int,int,int,int,int>;
+    using PageKey=std::tuple<int,int,int,int,int,int,int,bool,bool>;
+    int upgradeArt(int i) const {return i==2?shovelIcon:i?bonusSunIcon:extraFoodIcon;}
+    const wchar_t* upgradeName(int i) const {return i==2?L"Shovel Bonus":bookBonuses[2*i];}
+    bool hasUpgrade(int i) const {return i==2?game.profile.medal(2):game.profile.prize(3+i);}
     std::optional<PageKey> pageKey;
     enum PageAction { bookOpen=200,bookClose,bookLocate,bookTab=210,bookEntry=220 };
     bool hasBook() const {return game.profile.progress()>=2;}
@@ -41,7 +44,7 @@
     RectF entryBox(int i) const {
         if(book.tab==0)return {54.f+102*(i%9),530.f+83*(i/9),97,64};
         if(book.tab==1)return {76.f+73*(i%12),507.f+98*(i/12),65,92};
-        return {231.f+302*i,528,260,161};
+        return {80.f+302*i,528,260,161};
     }
     int bookHit(float x,float y) const {
         if(bookCloseBox().Contains(x,y))return bookClose;
@@ -58,12 +61,13 @@
             book.visible=false;game.cues.push_back(Cue::bookCloseUp);
             if(target==bookLocate){
                 int path=book.path();
-                focusWorld(0,false);
+                if(path==5 && !game.profile.pirateUnlocked){showWorld(1);return;}
+                focusWorld(path==5?1:0,false);
                 for(int i=0;i<region().count;++i){
                     auto& n=region().nodes[i];
-                    if(n.branch==path && n.kind==(game.profile.gate(path)?NodeKind::upgrade:NodeKind::key_gate)){
+                    if(n.branch==path && n.kind==((path==5?hasCannons():game.profile.gate(path))?NodeKind::upgrade:NodeKind::key_gate)){
                         atlas.panX=float(n.x);atlas.panY=n.y-56.f;limitCamera();
-                        if(!game.profile.prize(path))atlas.selected=i;
+                        if(!hasUpgrade(path-3))atlas.selected=i;
                         break;
                     }
                 }
@@ -116,9 +120,9 @@
                 overlayOn(pages,bookZombies[i].packet,{r.X+5,r.Y+6,r.Width-10,r.Height-12});
             }else{
                 panel(g,r,Color(255,122,90,56),Color(255,66,50,39),selected?Color(255,255,212,80):Color(255,29,21,19),14,4);
-                overlayOn(pages,i?bonusSunIcon:extraFoodIcon,{r.X+74,r.Y+10,112,97});
-                title(g,bookBonuses[2*i],{r.X+5,r.Y+105,r.Width-10,49},28);
-                if(game.profile.prize(3+i))fit(g,goalSuccess,{r.GetRight()-53,r.Y+12,39,39});
+                overlayOn(pages,upgradeArt(i),{r.X+74,r.Y+10,112,97});
+                title(g,upgradeName(i),{r.X+5,r.Y+105,r.Width-10,49},28);
+                if(hasUpgrade(i))fit(g,goalSuccess,{r.GetRight()-53,r.Y+12,39,39});
             }
         }
     }
@@ -139,10 +143,12 @@
     void bookBody(Graphics& g){
         int i=book.item();
         if(book.tab==2){
-            title(g,bookBonuses[2*i],{66,166,477,63},42);
-            label(g,game.profile.prize(3+i)?L"Collected":L"Ancient Egypt",{586,166,345,62},33);
-            label(g,bookBonuses[2*i+1],{295,267,358,201},27,bookInk(),true,StringAlignmentCenter,true);
-            overlayOn(pages,i?bonusSunIcon:extraFoodIcon,{742,258,125,97});
+            title(g,upgradeName(i),{66,166,477,63},42);
+            label(g,hasUpgrade(i)?(game.profile.gardenUpgrades?L"Collected":L"Off in Options"):i==2?L"Pirate Seas":L"Ancient Egypt",{586,166,345,62},33);
+            auto description=i==2?L"Earn all three Cannons Away medals. Dig up a plant to recover 25% of the sun you spent on it.":bookBonuses[2*i+1];
+            label(g,description,{295,267,358,201},27,bookInk(),true,StringAlignmentCenter,true);
+            overlayOn(pages,upgradeArt(i),{742,258,125,97});
+            if(i==2)overlayOn(pages,shovelIcon,{85,276,165,164});
             mapButton(g,locateBox(),bookLabels[3],bookLocate);
             return;
         }
@@ -193,6 +199,7 @@
     }
     void bookActor(){
         int i=book.item();
+        if(book.tab==2 && i==2)return;
         static constexpr int plants[]={plantIdle,flowerIdle,nutIdle,mineReady,cabbageIdle,icePlantIdle,
             choyIdle,twinIdle,boomerIdle,busterStart,doubleSunIdle,threeIdle,kernelIdle,melonIdle,snapIdle,spikeIdle,cocoIdle,beanIdle};
         static constexpr int zombies[]={zombieIdle,coneIdle,bucketIdle,tutorialFlagIdle,mummyIdle,mummyConeIdle,
@@ -214,7 +221,7 @@
         actor(id,game.time,x,feet,false,scale,book.tab!=0 || i!=9);
     }
     void drawBook(){
-        PageKey key{book.tab,book.item(),atlas.pressed,game.profile.progress(),game.profile.prizes,game.profile.sideStars,game.profile.pirateCleared};
+        PageKey key{book.tab,book.item(),atlas.pressed,game.profile.progress(),game.profile.prizes,game.profile.sideStars,game.profile.pirateCleared,game.profile.medal(2),game.profile.gardenUpgrades};
         if(pageKey!=key || pages.width!=framebuffer.width || pages.height!=framebuffer.height){
             pages.resize(framebuffer.width,framebuffer.height);
             makeBookBase(bookBase,pages.width,pages.height);

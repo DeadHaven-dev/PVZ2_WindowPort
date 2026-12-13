@@ -17,15 +17,34 @@
         int day,tier,sun,coins,focus,down,choices,bank;
         decltype(Game::packetOrder) order;
         std::array<int,int(Kind::shovel)> available{};
+        bool replay=false;
         bool operator==(const ChoiceKey&) const = default;
     };
     std::optional<ChoiceKey> lastChoice;
     Surface choiceLayer;
-    void choiceInfo(Graphics& g,float x,int seed){
+    struct DeckTip {Kind plant;const wchar_t* title;const wchar_t* advice;};
+    DeckTip threat() const {
+        if(!game.deckReplay)switch(game.pirateIndex()){
+        case 0:return {Kind::nut,L"Swashbucklers",L"Pirates swing over the water. Put a Wall-nut where they land on the deck."};
+        case 1:return {Kind::kernel,L"Seagull Zombies",L"Gulls fly across gaps. Kernel-pult's butter brings them down. Feed it to hit the flock."};
+        case 2:return {Kind::snap,L"Buckethead Pirates",L"Stack fire with peas. A Snapdragon covers its own lane and the two beside it."};
+        case 3:return {Kind::spike,L"Barrel Rollers",L"Spikeweed breaks a barrel. Cover both lanes beside it for the Imps that jump out."};
+        case 5:return {Kind::coco,L"Imp Cannons",L"Fire a Coconut Cannon down the plank. Destroy the Imp Cannon before its final volley."};
+        case 6:return {Kind::kernel,L"The Captain's parrot",L"Feed the marked plant to save it, or use Kernel-pult's butter to stop the parrot."};
+        case 7:return {Kind::bean,L"Spring Bean",L"Plant by the water to bounce a pirate overboard. Cover the lane while the bean sleeps."};
+        }
+        return {Kind::none,nullptr,nullptr};
+    }
+    void choiceInfo(Graphics& g,float x,int seed,bool inspecting){
         // The green title cap and paper share a three-slice source image.
         buttonSkin(g,choiceCard,{x+23,493,511,141});
         Color ink(255,65,45,29);
-        if(game.replayStar()){
+        auto tip=threat();
+        if(!inspecting && tip.title && game.earnedPlant(int(tip.plant))){
+            title(g,tip.title,{x+29,493,498,44},25);
+            fit(g,portraits[int(tip.plant)],{x+37,545,95,73});
+            bookCopy(g,tip.advice,{x+142,541,379,82},20,ink);
+        }else if(game.replayStar()){
             title(g,starAdvice[3],{x+29,493,498,44},24);
             float h=85.f/game.goals().size(),y=539;
             for(auto& spec:game.goals()){
@@ -71,7 +90,8 @@
             return;
         }
         if(pass==3){
-            choiceInfo(g,x,key.available[key.focus>0 && key.focus<=key.choices?key.focus-1:0]);return;
+            bool inspecting=key.focus>0 && key.focus<=key.choices;
+            choiceInfo(g,x,key.available[inspecting?key.focus-1:0],inspecting);return;
         }
         for(int i=0;i<game.requiredPackets();++i){
             auto r=seedBox(i);
@@ -98,6 +118,7 @@
         int held=hot>=0 && pressed==list[hot].action?int(*pressed):-1;
         ChoiceKey key{game.stage,game.objective.tier,game.sun,game.shownCoins(),hot,held,
                       game.seedChoices(),game.packetCount,game.packetOrder};
+        key.replay=game.deckReplay;
         for(int i=0;i<key.choices;++i)key.available[i]=game.seedAt(i);
         auto& layer=choiceLayer;
         if(!lastChoice || *lastChoice!=key || layer.width!=framebuffer.width || layer.height!=framebuffer.height){

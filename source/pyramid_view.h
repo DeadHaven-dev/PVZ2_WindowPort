@@ -251,7 +251,7 @@
                 label(g,std::to_wstring(run.payout()),{596,307,166,78},47,ink);
             }else{
                 overlay(doomCardSun,{483,316,66,65});
-                label(g,std::to_wstring(50+run.bonus+(game.profile.prize(4)?originalSun:0)),{552,309,86,76},37,ink);
+                label(g,std::to_wstring(50+run.bonus+(game.profile.extraSun()?originalSun:0)),{552,309,86,76},37,ink);
                 overlay(doomCardPlantfood,{649,316,75,65});
                 label(g,std::to_wstring(run.leaves),{737,309,64,76},37,ink);
             }
@@ -272,7 +272,7 @@
         using R=PyramidRun;
         auto& h=game.hall;
         auto& run=game.profile.run;
-        PyramidBackdrop now{framebuffer.width,framebuffer.height,run,h.dialogue!=0,h.freshRecord,game.profile.prize(4)};
+        PyramidBackdrop now{framebuffer.width,framebuffer.height,run,h.dialogue!=0,h.freshRecord,game.profile.extraSun()};
         const size_t bytes=size_t(now.width)*now.height*4;
         if(!previousPyramid || *previousPyramid!=now){
             std::memcpy(framebuffer.bits,backdrop.bits,bytes);

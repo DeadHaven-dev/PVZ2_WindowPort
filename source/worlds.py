@@ -207,6 +207,17 @@ class WorldImport:
         events = data["m_eventList"]
         nodes = {p["m_name"]: p for p in events if p["m_name"]}
         paths = "IMAGE_WORLDMAP_PATH_" + w.upper() + "_"
+        if w=="pirate":
+            forkGate=nodes["pirate_keygate_chal_minigame"]
+            reward=nodes["pirate_rewardupgrade_minigame_challenge_reward"]
+            assert reward["m_dataString"]=="sunshovel_lvl1"
+            side="left" if forkGate["m_isArtFlipped"] else "right"
+            gate=self.pam(group+"_NonPVR","GATE_PIRATE")
+            _,_,reg=gate.clip("gate_"+side+"_locked",actors,110)
+            for action in ("locked","unlocked"):
+                clip=gate.clip("gate_"+side+"_"+action,actors,110,registration=reg)[0]
+                self.embed("seaGate"+action.title(),".clip",clip)
+            self.embed("seaFlag",".png",self.common["IMAGE_WORLDMAP_KEYGATE_FLAG"])
         if w == "egypt":
             self.embed("mapGrassLight", ".png", special[paths+"GRASS_LIGHT"])
             self.embed("mapGrassDark", ".png", special[paths+"GRASS_DARK"])
@@ -277,6 +288,11 @@ class WorldImport:
             label, item = "", "0"
             fork=branch(p) if w=="egypt" else -1
             stage=15+sideNames.index(key) if fork>=0 and key in sideNames else 0
+            if w=="pirate":
+                if p in (forkGate,reward):
+                    fork,cost=5,0
+                elif key.startswith("pirate_challenge_minigame_"):
+                    fork,stage=5,39+"abc".index(key[-1])
             if kind == "doodad":
                 scenery(p)
                 continue
@@ -301,7 +317,7 @@ class WorldImport:
                         stamp(special["IMAGE_WORLDMAP_DANGER_LEVEL_PIRATE"], x, y, .8)
                 else:
                     if not value:
-                        label = "Challenge"
+                        label = self.lines[key.upper()+"_NAME"] if w=="pirate" and stage else "Challenge"
                     # Animated day nodes are composed above the scrolling terrain.
                     if not stage and (w != "egypt" or value not in range(1,12)):
                         stamp(self.locked, x, y, .8)

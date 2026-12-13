@@ -76,11 +76,13 @@ static void verifyPyramid(){
     int i=0;while(i<int(cards.size()) && cards[i]<0)++i;
     check(i<int(cards.size()),"Expected plant card");
     g.pickCard(i);g.hallPrimary();speak();g.hallPrimary();g.finishMovie();
-    check(g.scene==Scene::chooser && g.requiredPackets()==4 && g.packetOrder[0]==1 && g.packetOrder[3]==cards[i],"Starting deck");
+    selectTestPlants(g);check(g.scene==Scene::chooser && g.requiredPackets()==4 && g.packetOrder[0]==1 && g.packetOrder[3]==cards[i],"Starting deck");
     auto stone=g.pyramid.graves;auto seed=r.seed;
     g.beginDefense();g.time=50;
     check(r.state==PyramidRun::active && g.level().waves==12,"Pyramid first attack");
     g.rollLoot();g.launchWave();check(g.zombies.size()==1,"Pyramid wave one");
+    check(!g.buyFood() && !g.powersEnabled(),"Unrequested help in the Pyramid");
+    g.profile.assist=true;
     g.buyFood();check(g.buyFood(),"First Plant Food purchase");
     auto gold=g.profile.coins;g.buyFood();g.buyFood();
     check(g.profile.coins==gold && g.food==1 && !g.confirmFood,"Repeated food purchase");
@@ -90,7 +92,7 @@ static void verifyPyramid(){
     check(file.write(g.profile,file.read()),"Active save");
     g.profile=file.read();g.openPyramid();speak();
     check(r.lives==2 && r.state==PyramidRun::failed,"Interrupted game cost");
-    g.hallPrimary();g.finishMovie();g.beginDefense();
+    g.hallPrimary();g.finishMovie();selectTestPlants(g);g.beginDefense();
     check(stone==g.pyramid.graves && seed==r.seed && g.food==0,"Retry changed board");
     g.mowers[2].used=true;g.food=2;g.time=40;g.wave=g.level().waves-1;g.spawned=1;
     g.tick(1./60);
@@ -101,13 +103,13 @@ static void verifyPyramid(){
     check(r.round==2 && r.packets()==4,"New round deck");
     g.pickCard(0);g.hallPrimary();speak();
     bool missing=(r.mowers&4)==0;
-    g.hallPrimary();g.finishMovie();g.beginDefense();
+    g.hallPrimary();g.finishMovie();selectTestPlants(g);g.beginDefense();
     check(g.mowers[2].used==missing && g.food>=2 && r.lives==2,"Carry into second level");
     for(int lives=1;lives>=0;--lives){
         g.time=50;g.zombies={{0,0,20,270,0,false,0,0,true}};g.mowers[0].used=true;
         g.tick(1./60);
         check(g.scene==Scene::pyramidHall && r.lives==lives,"Run lost wrong number of lives");
-        speak();if(lives){g.hallPrimary();g.finishMovie();g.beginDefense();}
+        speak();if(lives){g.hallPrimary();g.finishMovie();selectTestPlants(g);g.beginDefense();}
     }
     check(r.state==PyramidRun::over && r.payout()==100,"Final payout tier");
     check(file.write(g.profile,file.read()),"Final results save");
@@ -169,7 +171,7 @@ static void pyramidInterface(){
         auto deal=[&](){
             p.button(Action::doomGo);p.key(VK_RETURN);check(g.scene==Scene::chooser,"Challenge chooser");
             if(n==1)wide(L"doom-chooser.png");
-            p.button(Action::plantNow);
+            selectTestPlants(g);p.button(Action::plantNow);
             check(r.state==PyramidRun::active && g.scene==Scene::lawn,"Start challenge fight");
         };
         deal();

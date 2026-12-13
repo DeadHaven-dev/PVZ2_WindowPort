@@ -15,6 +15,11 @@ INPUTS = ROOT / "inputs"
 LOCAL = ROOT / ".local"
 BUILD = ROOT / "build"
 CACHE = LOCAL / "paths.json"
+SOURCE = LOCAL / "source.json"
+MODERN = {
+    "apk": "e5934db136afb9470b659d531d031fd5714afe6b1eece2c78fb2cafd48d85587",
+    "obb": "3441d149aeae8c92c06b8d6d048586f709387f6c65e52b70366f96562f73ad89",
+}
 HASHES = {
     "apk": "238ad8d39fd3beb6fa72a547667b0aa8af01d9d12fed938fb2c724d5045fc0b4",
     "obb": "c849c0673264362f362cf0205931a5c8954c65519040a8e3631a86823dc185b0",
@@ -31,10 +36,26 @@ def validate(path, kind):
     with path.open("rb") as stream:
         while chunk := stream.read(1024 * 1024):
             digest.update(chunk)
+    if kind in MODERN:
+        if digest.hexdigest() == MODERN[kind]:
+            release = "13.6.3"
+        elif digest.hexdigest() == HASHES[kind]:
+            release = "1.6.2"
+        else:
+            raise ValueError(f"{path.name} does not match the supported North America 13.6.3 or 1.6.2 {kind.upper()}. Received SHA-256 {digest.hexdigest()}.")
+        print(f"Verified {path.name} ({release})", flush=True)
+        return release
     if digest.hexdigest() != HASHES[kind]:
-        version = "vgmstream r2168 for Windows x64" if kind == "zip" else "PvZ2 1.6.2 North America, expansion 7"
+        version = "vgmstream r2168 for Windows x64"
         raise ValueError(f"{path.name} does not match {version}.\nExpected SHA-256 {HASHES[kind]}\nReceived SHA-256 {digest.hexdigest()}\nUse --{kind if kind != 'zip' else 'decoder'} to select another file.")
     print(f"Verified {path.name}", flush=True)
+
+
+def write_local(path, value):
+    LOCAL.mkdir(exist_ok=True)
+    pending = path.with_suffix(f".{os.getpid()}.tmp")
+    pending.write_text(json.dumps(value, indent=2), encoding="utf-8")
+    pending.replace(path)
 
 
 def choose(label, patterns, batch):
@@ -116,6 +137,34 @@ def interpreter(system):
     return python
 
 
+def soundtrack(python, obb, decoder, folder):
+    if (not (folder / "Track index.csv").is_file() or not (folder / "Soundtrack.m3u8").is_file()
+            or len(list(folder.rglob("*.wav"))) != 79):
+        print("Exporting the local soundtrack", flush=True)
+        run(python, "-B", ROOT / "source" / "export_score.py", obb, decoder, folder)
+
+
+def prepare_campaign(cmake, python, decoder):
+    if not CACHE.is_file():
+        return ""
+    paths = json.loads(CACHE.read_text(encoding="utf-8"))
+    apk, obb = (Path(paths.get(k, "")) for k in ("apk", "obb"))
+    if not (apk.is_file() and obb.is_file()):
+        if (ROOT / "build-13.6.3" / "Release" / "campaign.local").exists():
+            raise ValueError("The remembered campaign files moved. Reselect the 1.6.2 pair before rebuilding to keep the campaign and soundtrack.")
+        print("The earlier campaign files were not found. Building the standalone 13.6.3 battles.", flush=True)
+        return ""
+    if validate(apk,"apk") != "1.6.2" or validate(obb,"obb") != "1.6.2":
+        raise ValueError("Expected the original campaign pair in the 1.6.2 slot")
+    print("Restoring the Windows campaign, profiles and soundtrack", flush=True)
+    run(cmake, "-S", ROOT / "source", "-B", BUILD, "-DPVZ_MODERN=OFF", "-G", "Visual Studio 17 2022", "-A", "x64",
+        "-DPVZ_APK=" + apk.as_posix(), "-DPVZ_OBB=" + obb.as_posix(),
+        "-DVGMSTREAM_CLI=" + decoder.as_posix(), "-DPython3_EXECUTABLE=" + python.as_posix())
+    run(cmake, "--build", BUILD, "--config", "Release", "--target", "port_images", "--parallel", "1")
+    soundtrack(python, obb, decoder, BUILD / "Release" / "Soundtrack")
+    return BUILD.as_posix()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("apk", "obb", "decoder"):
@@ -123,17 +172,32 @@ def main():
     parser.add_argument("--reselect", action="store_true", help="Ignore saved input paths")
     parser.add_argument("--non-interactive", action="store_true", help="Fail instead of opening pickers")
     parser.add_argument("--check", action="store_true", help="Verify just the game files, without writing anything")
+    parser.add_argument("--index", action="store_true", help="Check 13.6.3, remember this source and index its Adventure files locally")
     parser.add_argument("--system-python", action="store_true", help="Use installed Pillow and NumPy without pip")
     parser.add_argument("--auto-decoder", action="store_true", help="Fetch a checksum-verified vgmstream release if missing")
-    parser.add_argument("--test", action="store_true", help="Build the test runner and check all Pirate Seas levels")
+    parser.add_argument("--test", action="store_true", help="Run the native checks for this release")
     args = parser.parse_args()
     if os.name != "nt" or sys.version_info < (3, 12) or sys.maxsize <= 2**32:
         raise ValueError("Use Windows x64 with 64-bit Python 3.12 or newer. Tested with Python 3.12.")
     saved = json.loads(CACHE.read_text(encoding="utf-8")) if CACHE.exists() and not args.reselect else {}
-    apk = select(args, saved, "apk", "Original PvZ2 1.6.2 NA APK", ["*.apk"])
-    validate(apk, "apk")
-    obb = select(args, saved, "obb", "Original main.7.com.ea.game.pvz2_na.obb", ["*.obb"])
-    validate(obb, "obb")
+    if SOURCE.exists() and not args.reselect:
+        saved.update(json.loads(SOURCE.read_text(encoding="utf-8")))
+    apk = select(args, saved, "apk", "PvZ2 North America APK", ["*.apk"])
+    version = validate(apk, "apk")
+    obb = select(args, saved, "obb", "Matching North America expansion", ["*.obb"])
+    if validate(obb, "obb") != version:
+        raise ValueError("These files come from different releases. Match 13.6.3 with main.1072 or 1.6.2 with main.7.")
+    modern = version == "13.6.3"
+    if modern and args.index:
+        from source.adventure_index import catalog
+        index = catalog(apk, obb)
+        if args.index and not args.check:
+            write_local(LOCAL / "adventure-13.6.3.json", index)
+            write_local(SOURCE, dict(apk=str(apk), obb=str(obb)))
+            print("Selected 13.6.3. Adventure index saved in .local/adventure-13.6.3.json.")
+        return
+    if args.index:
+        raise ValueError("Choose the 13.6.3 APK and main.1072 OBB to create the Adventure index.")
     if args.check:
         return
     cmake = shutil.which("cmake")
@@ -146,26 +210,35 @@ def main():
         decoder = select(args, saved, "decoder", "vgmstream r2168 ZIP or vgmstream-cli.exe", ["*.zip", DECODER])
     exe = decoder_path(decoder)
     LOCAL.mkdir(exist_ok=True)
-    CACHE.write_text(json.dumps(dict(apk=str(apk), obb=str(obb), decoder=str(decoder)), indent=2), encoding="utf-8")
+    write_local(SOURCE if modern else CACHE, dict(apk=str(apk), obb=str(obb), decoder=str(decoder)))
+    target = ROOT / "build-13.6.3" if modern else BUILD
     print("Preparing Python dependencies", flush=True)
     python = interpreter(args.system_python)
     banner = LOCAL / "title.png"
-    if not banner.exists():
+    if not modern and not banner.exists():
         run(python, "-B", ROOT / "source" / "launcher_banner.py", obb, banner)
+    campaign = prepare_campaign(cmake, python, exe) if modern else ""
     print("Building locally. The first import can take several minutes.", flush=True)
-    run(cmake, "-S", ROOT / "source", "-B", BUILD, "-G", "Visual Studio 17 2022", "-A", "x64",
+    run(cmake, "-S", ROOT / "source", "-B", target, "-DPVZ_MODERN=" + ("ON" if modern else "OFF"), "-G", "Visual Studio 17 2022", "-A", "x64",
         "-DPVZ_APK=" + apk.as_posix(), "-DPVZ_OBB=" + obb.as_posix(),
         "-DVGMSTREAM_CLI=" + exe.as_posix(), "-DPython3_EXECUTABLE=" + python.as_posix(),
-        "-DBUILD_TESTING=" + ("ON" if args.test else "OFF"))
-    run(cmake, "--build", BUILD, "--config", "Release", "--parallel", "1")
-    app = BUILD / "Release" / "pvz2-windows.exe"
+        "-DPVZ_PORT_CACHE=" + campaign, "-DBUILD_TESTING=" + ("ON" if args.test else "OFF"))
+    run(cmake, "--build", target, "--config", "Release", "--parallel", "1")
+    app = target / "Release" / "pvz2-windows.exe"
     if not app.is_file():
         raise ValueError(f"Expected build missing at {app}")
-    album = app.parent / "Soundtrack"
-    if (not (album / "Track index.csv").is_file() or not (album / "Soundtrack.m3u8").is_file()
-            or len(list(album.rglob("*.wav"))) != 79):
-        print("Exporting the local soundtrack", flush=True)
-        run(python, "-B", ROOT / "source" / "export_score.py", obb, exe, album)
+    if modern:
+        marker = app.parent / "campaign.local"
+        if campaign:
+            marker.write_text("Windows campaign + 13.6.3\n", encoding="utf-8")
+        else:
+            marker.unlink(missing_ok=True)
+        shutil.copyfile(app.parent / "content" / "title.png", banner)
+        if args.test:
+            run(app, "--test")
+        print(f"Run {app} and keep the content folder beside it. Both are for private use.")
+        return
+    soundtrack(python, obb, exe, app.parent / "Soundtrack")
     if args.test:
         (BUILD / "work").mkdir(exist_ok=True)
         run(python, "-B", ROOT / "source" / "check_pirate.py", obb, BUILD / "assets",

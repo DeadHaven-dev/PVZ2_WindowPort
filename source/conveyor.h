@@ -8,13 +8,13 @@
     void advanceWrap(){
         if(!lines && storyTime<1.45)return;
         int count=seaFinale()?int(std::size(gameData::seaOutro)):standDay()?(stage==25?1:stage==26?4:2):extraMemory()?(stage==23?3:2):presetDay() && stage==19?4:mowerGoal()?2:afterTrophy?int(delivery()?std::size(gameData::deliveryOutro):std::size(gameData::lastDayOutro)):1;
+        if(cannonChallenge())count=afterTrophy?3:2;
         if(++lines<count){
             startLine();
         }else{
             finalTalk=false;
-            if(protectDay() || (standDay() && !afterTrophy))offerSeeds();
+            if((protectDay() || standDay() || presetDay()) && !afterTrophy)offerSeeds();
             else if(afterTrophy)enterMap();
-            else if(presetDay()){scene=Scene::lawn;time=-panTotal();cues.push_back(Cue::pan);}
             else {scene=Scene::lawn;time=0;}
         }
     }

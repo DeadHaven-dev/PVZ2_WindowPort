@@ -7,7 +7,7 @@
     bool talkingFood() const {return practicing() && scene==Scene::story;}
     static constexpr int demoTile=2*9+2;
     static constexpr int bankSize=3;
-    int foodCapacity() const {return bankSize+int(profile.prize(3));}
+    int foodCapacity() const {return bankSize+int(profile.extraFood());}
     int nextId=0,food=0;
     bool buyTalk=false,freeLesson=false,confirmFood=false;
     double giftAge=-1,purchaseAge=-1;
@@ -244,6 +244,7 @@
     }
     void feed(int t){
         auto& p=plants[t];
+        rescuePlant(t);
         --food;
         for(auto& leaf:leaves)if(leaf.slot==food)leaf.slot=-1;
         p.boost=p.motion=p.fading=0;p.released=0;

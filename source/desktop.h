@@ -6,6 +6,7 @@
 #include <future>
 #include <optional>
 #include <span>
+#include <sstream>
 
 static bool replaceSave(const std::filesystem::path& path,const std::string& bytes) {
     if(path.empty())return false;
@@ -66,6 +67,7 @@ public:
         if(!n || n>=std::size(local)) return {};
         return std::filesystem::path(local)/L"PvZ2WindowsTutorial"/L"profile.dat";
     }
+    bool enabled() const {return !path.empty();}
     Profile read() const {
         std::ifstream f(path);
         std::string version;int day,music,effects;
@@ -78,13 +80,34 @@ public:
             Profile result{day,music!=0,effects!=0,std::clamp(coins,0,100000000),TutorialChoice(std::clamp(choice,0,2)),map==1,std::clamp(egypt,0,25),gates&31,prizes&gates&31,stars&8191,std::clamp(keys,0,1000000),
                     std::clamp(loot,0,100000000),std::clamp(keyClock,0,100000000),rollSeed,dayStars&0x3fffffffu};
             result.pirateUnlocked=pirate==1 && result.canCross();
-            if(result.progress()>=11){
-                result.run.read(f);
-                // Preserve the original gate flag and Pyramid fields for older gardens.
-                int deckClear=0,deckKeys=0;
-                if(result.pirateUnlocked && (f>>deckClear>>deckKeys)){
+            // Options can be saved before the tutorial. Always consume the
+            // fixed-width run and voyage, only adopting unlocked progress.
+            PyramidRun saved;
+            saved.read(f);
+            if(result.progress()>=11)result.run=saved;
+            int deckClear=0,deckKeys=0,upgrades=1;
+            if(f>>deckClear>>deckKeys){
+                if(result.pirateUnlocked){
                     result.pirateCleared=std::clamp(deckClear,0,Game::pirateCount);
                     result.pirateKeys=std::clamp(deckKeys,0,1000000);
+                }
+                if(f>>upgrades)result.gardenUpgrades=upgrades!=0;
+                int assist=0;
+                if(f>>assist)result.assist=assist==1;
+                if(result.pirateCleared>=5)for(int i=0;i<int(result.cannonBest.size());++i){
+                    int best=0;
+                    if(!(f>>best) || (i && !result.medal(i-1)))break;
+                    result.cannonBest[i]=std::clamp(best,0,1000000);
+                }
+            }
+            // The optional second line leaves the original T1 record readable.
+            f.clear();f.seekg(0);
+            std::string line;
+            if(std::getline(f,line) && std::getline(f,line)){
+                std::istringstream extra(line);int world;
+                if(extra>>version>>world && version=="PVZ2-A1"){
+                    result.adventure.lastWorld=std::clamp(world,1,adventure::worldCount);
+                    for(std::string id;extra>>id;)result.adventure.wins.insert(id);
                 }
             }
             return result;
@@ -111,6 +134,14 @@ public:
         // A stale garden window cannot reclaim a retired run or duplicate its payout.
         merged.pirateCleared=merged.pirateUnlocked?std::max(v.pirateCleared,current.pirateCleared):0;
         merged.pirateKeys=std::clamp(current.pirateKeys+v.pirateKeys-previous.pirateKeys,0,1000000);
+        merged.gardenUpgrades=v.gardenUpgrades!=previous.gardenUpgrades?v.gardenUpgrades:current.gardenUpgrades;
+        merged.assist=v.assist!=previous.assist?v.assist:current.assist;
+        std::string settings=" "+std::to_string(int(merged.gardenUpgrades))+" "+std::to_string(int(merged.assist));
+        for(int i=0;i<int(merged.cannonBest.size());++i){
+            if(merged.pirateCleared>=5 && (!i || merged.medal(i-1)))
+                merged.cannonBest[i]=std::max(current.cannonBest[i],v.cannonBest[i]);
+            settings+=" "+std::to_string(merged.cannonBest[i]);
+        }
         merged.run=current.run;
         if(v.run!=previous.run){
             if(current.run==previous.run)merged.run=v.run;
@@ -121,11 +152,17 @@ public:
         }
         // Only one window can spend the last key. Preserve unrelated progress.
         if(merged.keys()<0){merged.gateMask=current.gateMask;merged.prizes&=merged.gateMask;}
+        merged.adventure=current.adventure;
+        if(v.adventure.lastWorld!=previous.adventure.lastWorld)
+            merged.adventure.lastWorld=v.adventure.lastWorld;
+        merged.adventure.wins.insert(v.adventure.wins.begin(),v.adventure.wins.end());
+        std::string extra="PVZ2-A1 "+std::to_string(merged.adventure.lastWorld);
+        for(const auto& id:merged.adventure.wins)extra+=" "+id;
         bool ok=replaceSave(path,"PVZ2-T1 "+std::to_string(merged.cleared)+
             " "+std::to_string(int(merged.music))+" "+std::to_string(int(merged.effects))+" "+std::to_string(merged.coins)+
             " "+std::to_string(int(merged.choice))+" "+std::to_string(int(merged.mapUnlocked))+" "+std::to_string(merged.egyptCleared)+
             " "+std::to_string(merged.gateMask)+" "+std::to_string(merged.prizes)+" "+std::to_string(merged.sideStars)+" "+std::to_string(merged.bonusKeys)+" "+
-            std::to_string(merged.lootTicks)+" "+std::to_string(merged.keyTicks)+" "+std::to_string(merged.rollSeed)+" "+std::to_string(merged.dayStarBits)+" "+std::to_string(int(merged.pirateUnlocked))+merged.run.save()+" "+std::to_string(int(merged.pirateCleared))+" "+std::to_string(merged.pirateKeys)+"\n");
+            std::to_string(merged.lootTicks)+" "+std::to_string(merged.keyTicks)+" "+std::to_string(merged.rollSeed)+" "+std::to_string(merged.dayStarBits)+" "+std::to_string(int(merged.pirateUnlocked))+merged.run.save()+" "+std::to_string(int(merged.pirateCleared))+" "+std::to_string(merged.pirateKeys)+settings+"\n"+extra+"\n");
         ReleaseMutex(lock);CloseHandle(lock);
         if(ok)v=merged;return ok;
     }
@@ -209,7 +246,11 @@ class Sound {
         if(g.pirateDay()){
             stages[0]=deckChoose;stages[1]=deckBattle;stages[2]=deckFinalIntro;stages[3]=deckFinal;
             if(g.hasMidFlag()){stages[4]=deckHugeIntro;stages[5]=deckHuge;}
-            if(a || b){stages[0]=a?seaA:seaB;std::fill(stages+1,stages+6,0);}
+            if(a || b){
+                stages[0]=g.shootingGallery()?0:a?seaASelect:seaBSelect;
+                stages[1]=a?seaA:seaB;stages[2]=a?seaAWin:seaBWin;stages[3]=seaMiniLoss;
+                stages[4]=stages[5]=0;
+            }
         }
         for(int id:stages){
             if(!id || clips.contains(id))continue;
@@ -476,7 +517,8 @@ public:
         checkDeck(gameData::crewSoundIds);checkDeck(gameData::gullCalls);checkDeck(gameData::gullWings);checkDeck(gameData::gullDeath);
         checkDeck(gameData::snapBreath);checkDeck(gameData::snapRoar);checkDeck(gameData::spikeLoop);checkDeck(gameData::spikeWhirl);
         for(int id:gameData::deckSwing)if(!get(id))throw std::runtime_error("Missing rope swing");
-        for(int id:{gameData::seaA,gameData::seaB,gameData::deckEngine[0],gameData::deckSea[0],gameData::deckChoose,gameData::deckBattle,
+        for(int id:{gameData::seaA,gameData::seaB,gameData::seaASelect,gameData::seaBSelect,gameData::seaAWin,gameData::seaBWin,
+                    gameData::seaMiniLoss,gameData::deckEngine[0],gameData::deckSea[0],gameData::deckChoose,gameData::deckBattle,
                     gameData::deckHugeIntro,gameData::deckHuge,gameData::deckFinalIntro,gameData::deckFinal,gameData::deckWin,gameData::deckLoss,gameData::deckPrize})
             if(!get(id))throw std::runtime_error("Missing Pirate Seas score or ambience");
         auto alt=get(secondHuge);
@@ -496,9 +538,15 @@ public:
             if((g.scene==Scene::pickup || g.scene==Scene::reward) && g.revealAge>=0 && g.revealAge<7.45)
                 return {deckPrize,false,-1450};
             if(g.scene==Scene::story && g.finalTalk && g.egyptLine().underscore)return {storyTheme,true,-1600};
-            if(g.scene==Scene::lawn && g.musicMode())return {g.musicMode()==1?seaA:seaB,true,-1300};
+            if(g.musicMode()){
+                bool a=g.musicMode()==1;
+                if(g.scene==Scene::chooser || g.preview())return {a?seaASelect:seaBSelect,true,-1400};
+                if(g.scene==Scene::lawn)return {a?seaA:seaB,true,-1300};
+                if(g.scene==Scene::lost)return {seaMiniLoss,false,-1400};
+                if(g.scene==Scene::pickup)return {a?seaAWin:seaBWin,false,-1350};
+            }
             if(g.scene==Scene::lost)return {deckLoss,false,-1300+deckLossGain};
-            if(g.scene==Scene::story || g.scene==Scene::chooser || (g.scene==Scene::lawn && g.preview()))return {deckChoose,true,-1300+deckChooseGain};
+            if(g.deckPractice || g.scene==Scene::story || g.scene==Scene::chooser || (g.scene==Scene::lawn && g.preview()))return {deckChoose,true,-1300+deckChooseGain};
             if(g.scene==Scene::lawn){
                 bool last=(g.waveMusicDue() && !g.midWarning()) || g.wave+1==g.level().waves;
                 if(!last && g.hasMidFlag() && (g.waveMusicDue() || g.wave+1>=g.flagInterval()))
@@ -554,6 +602,18 @@ public:
         }
     }
     #include "score.h"
+#ifdef PVZ_JOINED
+    // Hold the existing DirectSound playheads while a battle owns the audio.
+    void mapPlayback(Game& g,bool on){
+        if(on){sync(g);return;}
+        if(!holding){
+            holding=true;
+            for(auto part:{&activeMusic,&outgoing,&accent})pausePart(*part,true);
+        }
+        stop(ambience);ambience=0;
+        stop(gameData::gateMusic);
+    }
+#endif
     void sync(Game& g,double now=std::chrono::duration<double>(Clock::now().time_since_epoch()).count()) {
         using namespace gameData;
         // Amortize DirectSound buffer creation over the splash and title frames.
@@ -569,7 +629,8 @@ public:
         transport(g,score(g),now);
         bool arrival=g.egypt() && g.scene==Scene::story;
         if((g.scene!=Scene::story && !g.readingNote() && !(g.scene==Scene::map && g.mapLine>=0)
-             && !(g.scene==Scene::pyramidHall && g.hall.dialogue)) || !g.profile.effects){
+             && !(g.scene==Scene::pyramidHall && g.hall.dialogue)
+             && !(g.shootingGallery() && (g.scene==Scene::lawn || g.scene==Scene::pickup) && !g.paused)) || !g.profile.effects){
             stop(voice);voice=0;
         }
         if(!g.inWorlds() || !g.profile.music)stop(gateMusic);
@@ -593,8 +654,9 @@ public:
             return p.kind==Kind::spike && p.motion>0 && p.boost<0;
         })?spikeLoop[0]:0;
         if(scratching!=spikes){stop(spikes);spikes=scratching;if(spikes)play(spikes,-1600,true);}
-        int garden=muted?0:g.inWorlds()?spaceLoop:onLawn?(g.pirateDay()?deckSea[0]:g.egypt()?desertWind:gardenAmbience):0;
-        if(garden!=ambience) {
+        int garden=muted?0:g.inWorlds()?(g.scene==Scene::map && g.harbor?deckSea[0]:spaceLoop):
+                   onLawn?(g.pirateDay()?deckSea[0]:g.egypt()?desertWind:gardenAmbience):0;
+        if(garden!=ambience || (garden && wasOnLawn!=onLawn)) {
             stop(ambience);ambience=garden;
             if(ambience){
                 if(auto b=get(ambience)){
@@ -608,10 +670,6 @@ public:
            std::find(g.cues.begin(),g.cues.end(),Cue::gate)!=g.cues.end())play(gateMusic,-1250);
         if(g.profile.effects && !g.paused) for(Cue cue:g.cues) {
             if(cue==Cue::dave || cue==Cue::penny) {
-                if(g.shootingGallery() && g.scene==Scene::lawn){
-                    effect(sfxVOCrazyDaveEmoteExcitedMed[std::uniform_int_distribution<int>(0,int(std::size(sfxVOCrazyDaveEmoteExcitedMed))-1)(variations)],-800);
-                    continue;
-                }
                 if(g.scene!=Scene::story)continue;
                 stop(voice);
                 if(g.egypt()){
@@ -621,6 +679,15 @@ public:
                 play(voice,-550);
             } else {
                 switch(cue) {
+                // The four old Play_CrazyDave_* aliases have no events in
+                // this bank. Use its short, two shout and long excited takes.
+                case Cue::cheerShort:case Cue::cheerShout:case Cue::cheerShout2:case Cue::cheerCrazy:{
+                    stop(voice);
+                    auto choose=[&](const auto& ids){return ids[std::uniform_int_distribution<size_t>(0,std::size(ids)-1)(variations)];};
+                    voice=cue==Cue::cheerShort?choose(daveExcited):cue==Cue::cheerCrazy?choose(sfxVOCrazyDaveEmoteExcitedLong):
+                          sfxVOCrazyDaveEmoteShout[cue==Cue::cheerShout2];
+                    play(voice,-800);break;
+                }
                 case Cue::mapVoice:{
                     stop(voice);voice=0;
                     if(auto line=g.portraitLine()){

@@ -18,7 +18,7 @@
     std::vector<LootSlot> assigned;
     bool rolledLoot=false;
     void rollLoot(){
-        if(rolledLoot || !egypt() || practicing() || (!pirateDay() && !pyramidDay() && !gameData::hasEgyptLoot[stage-4]))return;
+        if(rolledLoot || !egypt() || practicing() || shootingGallery() || (!pirateDay() && !pyramidDay() && !gameData::hasEgyptLoot[stage-4]))return;
         rolledLoot=true;
         // Drawing loot must never alter the zombie lanes, conveyor or sandstorms.
         auto stream=random;

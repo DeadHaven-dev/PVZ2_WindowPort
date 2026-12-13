@@ -9,11 +9,18 @@
 #include <wrl/client.h>
 #include <chrono>
 #include <future>
+#include <utility>
 #include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include "game.h"
+#ifdef PVZ_JOINED
+namespace adventure {
+    int checks(HINSTANCE);
+    bool visit(HWND,const Progress&,Host,bool,bool,int,bool);
+}
+#endif
 
 using namespace Gdiplus;
 using namespace gameData;
@@ -65,9 +72,9 @@ struct EmbeddedFont {
     }
 };
 
-enum class Action { play, discord, github, changes, through, skip, takePrize, days, settings, back, music, effects, day1,day2,day3,day4,
+enum class Action { play, discord, github, changes, through, skip, takePrize, days, settings, back, music, effects, upgrades, assist, day1,day2,day3,day4,
                     pause,resume,retry,home,next,advance,players,slot1,slot2,slot3,rename,confirm,controls,speed,replayIntro,
-                    egyptDay,seed0,seed1,seed2,seed3,seed4,seed5,seed6,seed7,seed8,seed9,seed10,seed11,seed12,seed13,seed14,seed15,seed16,seed17,plantNow,worldsMenu,startStand,viewLineup,
+                    egyptDay,seed0,seed1,seed2,seed3,seed4,seed5,seed6,seed7,seed8,seed9,seed10,seed11,seed12,seed13,seed14,seed15,seed16,seed17,plantNow,worldsMenu,lawnPractice,startStand,viewLineup,tryCounter,playCounter,butterCounter,leavePractice,
                     album,playSong,previousSong,nextSong,previousPage,nextPage,song0,song1,song2,song3,song4,
                     doomGo,doomReturn,doomRetire,doomCard0,doomCard1,doomCard2,doomCard3,doomTalk,doomQuit,doomConfirm,doomCancel };
 struct Button {
@@ -79,6 +86,10 @@ static constexpr const wchar_t* subtitle[]={L"Plant your first defense",L"Grow y
                                              L"Hold off the horde",L"Set a trap for zombies"};
 
 struct View {
+#ifdef PVZ_JOINED
+    static constexpr int homeCampaign=-1;
+    int destination=homeCampaign;
+#endif
     Game game;
     PlayerSlots players;
     SaveFile save;
@@ -140,7 +151,7 @@ struct View {
         int day,coins,opening;
         bool shovel;
         Lesson lesson;
-        bool playing,banner,flagWarning,hasWaves,powerLesson;
+        bool playing,banner,flagWarning,hasWaves,powerLesson,assist;
         std::wstring hint;
         bool operator==(const HudState&) const = default;
     };
@@ -154,7 +165,8 @@ struct View {
     // NPC frames are baked from the 1536 atlases. Warm and draw at the same size.
     static constexpr double daveZoom=1.03, pennyZoom=.7575;
     Surface speechLayer;
-    int cachedLine=-1;
+    // All spoken text comes from immutable game-data tables.
+    std::pair<const wchar_t*,bool> cachedLine{};
     Layout viewport{1024,768};
     RECT actorClip{};
     bool renderingField=false;
@@ -168,20 +180,56 @@ struct View {
     explicit View(std::filesystem::path path=SaveFile::defaultPath()) : players(path),save(players.slot(players.active)) {
         // A fresh sequence per process. Game::start advances this stream on every replay.
         game.random.seed(std::random_device{}());
+        loadProfile();
+    }
+#ifdef PVZ_JOINED
+    // Older 13.6.3 installs stored independent stage IDs in a file per player.
+    // Keep them distinct from the story days, which have different objectives.
+    void importAdventure(const std::filesystem::path& local){
+        auto& p=game.profile;
+        bool skipped=adventure::importClears(adventure::oldProgressFile(local,players.active),p.adventure.wins);
+        if(!game.canVisitEgypt()){
+            int lessons=0;
+            while(lessons<4 && p.adventure.wins.contains("tutorial"+std::to_string(lessons+1)))++lessons;
+            p.cleared=std::max(p.cleared,lessons);
+            if(p.cleared<4){
+                for(int n=1;n<=adventure::worldCount && !skipped;++n)
+                    skipped=adventure::worldStats(n,p.adventure.wins).won>0;
+                if(skipped)p.choice=TutorialChoice::skip;
+            }
+        }
+    }
+    void recordBattle(const std::string& id){
+        game.profile.adventure.wins.insert(id);
+        labeledPage=-1;
+        saveProfile();
+    }
+#endif
+    void loadProfile(){
         saved=game.profile=save.read();
+        failedSave=false;retrySaveAt={};
+#ifdef PVZ_JOINED
+        labeledPage=-1;
+        auto file=SaveFile::defaultPath();
+        if(!file.empty() && players.slot(0)==file)importAdventure(file.parent_path().parent_path());
+#endif
     }
     const std::wstring& name() const {return players.names[players.active];}
     Image* get(int id) {return pictures.try_emplace(id,id).first->second.image.get();}
 #include "world_view.h"
 #include "pyramid_view.h"
 #include "title_buttons.h"
-    void sync() {
+    void saveProfile() {
+        if(!save.enabled())return;
         auto& p=game.profile;
-        if(p!=saved
+        if(!beforePractice && p!=saved
             && Clock::now()>=retrySaveAt) {
             failedSave=!save.write(p,saved);
             if(!failedSave)saved=p;else retrySaveAt=Clock::now()+std::chrono::seconds(3);
         }
+    }
+    void sync(){
+        saveProfile();
         sound.sync(game);
         if(game.scene==Scene::album)album.update(sound);
     }
@@ -206,7 +254,8 @@ struct View {
             while(accumulator>=1./60){
                 // Each displayed fast frame advances 25 ms. Split it evenly so
                 // collision and animation callbacks stay finer than 60 Hz.
-                if(game.fast && !game.paused && game.speedAvailable()){
+                if(beforePractice)stepPractice(1./60);
+                else if(game.fast && !game.paused && game.speedAvailable()){
                     constexpr double halfFrame=1.5/120.;
                     game.tick(halfFrame);
                     if(game.fast && game.speedAvailable())game.tick(halfFrame);
@@ -224,10 +273,12 @@ struct View {
     }
     std::vector<Button> buttons() const {
         using A=Action;
+        if(beforePractice)return practiceButtons();
         switch(game.scene) {
         case Scene::pyramidHall:return pyramidButtons();
         case Scene::title:
-            return {{A::play,{421,670,182,62},L"PLAY"},
+            return {
+                {A::play,{421,670,182,62},L"PLAY"},
                 {A::players,{339,593,346,58},name()},
                 {A::settings,{748+fieldShift(),663,88,73},L"Options"},
                 {A::discord,{59-fieldShift(),663,88,73},L"Discord"},
@@ -248,21 +299,31 @@ struct View {
                 list.insert(list.begin(),{A::egyptDay,{249,487,526,70},game.profile.mapUnlocked?L"Replay Ancient Egypt - Day 1":egyptTitle});
             }
             float row=game.canVisitEgypt()?571.f:499.f;
+#ifdef PVZ_JOINED
+            list.push_back({A::replayIntro,{249,row,170,55},L"Replay opening"});
+            list.push_back({A::lawnPractice,{430,row,183,55},L"Lawn practice",game.canVisitEgypt()});
+            list.push_back({A::worldsMenu,{624,row,151,55},L"Worlds",game.canVisitEgypt()});
+#else
             list.push_back({A::replayIntro,{249,row,254,55},L"Replay opening"});
             list.push_back({A::worldsMenu,{521,row,254,55},L"Worlds"});
+#endif
             list.push_back({A::back,{230,179,58,58},L"Back"});return list;
         }
         case Scene::chooser:{
             std::vector<Button> list{{A::plantNow,rockBox(),standText[2],game.packetCount==game.requiredPackets()}};
             for(int i=0;i<game.seedChoices();++i)list.push_back({Action(int(A::seed0)+i),chooserBox(i),names[game.seedAt(i)]});
-            list.push_back({A::back,{chooserLeft()+22,86,60,60},L"Back"});return list;
+            list.push_back({A::back,{chooserLeft()+22,86,60,60},L"Back"});
+            if(canPractice())list.push_back({A::tryCounter,{chooserLeft()+12,665,236,58},L"Practice  (T)"});
+            return list;
         }
         case Scene::settings:{
-            std::vector<Button> list{{A::music,{351,283,322,61},game.profile.music?L"Music on":L"Music off"},
-                    {A::effects,{351,358,322,61},game.profile.effects?L"Sound effects on":L"Sound effects off"},
-                    {A::controls,{351,432,322,54},L"Controls"},{A::days,{351,500,322,54},L"Choose day"},
-                    {A::back,{292,195,58,58},L"Back"}};
-            if(!album.songs.empty())list.insert(list.end()-1,{A::album,{351,568,322,54},game.profile.music?L"Soundtrack":L"Soundtrack (music off)",game.profile.music});
+            std::vector<Button> list{{A::music,{333,170,358,60},game.profile.music?L"Music on":L"Music off"},
+                    {A::effects,{333,239,358,60},game.profile.effects?L"Sound effects on":L"Sound effects off"},
+                    {A::upgrades,{333,308,358,68},game.profile.gardenUpgrades?L"Garden upgrades on":L"Garden upgrades off"},
+                    {A::assist,{333,385,358,68},game.profile.assist?L"Assist on":L"Assist off"},
+                    {A::controls,{333,464,358,54},L"Controls"},{A::days,{333,528,358,54},L"Tutorial replays"},
+                    {A::back,{292,92,58,58},L"Back"}};
+            if(!album.songs.empty())list.insert(list.end()-1,{A::album,{333,592,358,54},game.profile.music?L"Soundtrack":L"Soundtrack (music off)",game.profile.music});
             return list;}
         case Scene::album:{
             std::vector<Button> list{{A::playSong,{425,610,174,61},album.playing?L"Pause":L"Play"},
@@ -289,8 +350,12 @@ struct View {
                 if(game.leavePyramid)return {{A::doomCancel,{276,447,224,63},L"Cancel"},{A::doomConfirm,{524,447,224,63},L"Leave"}};
                 return {{A::resume,{366,296,292,67},L"Resume"},{A::doomQuit,{366,392,292,67},L"Leave challenge"}};
             }
-            if(game.paused)return {{A::resume,{366,281,292,61},L"Resume"},{A::retry,{366,358,292,61},L"Restart day"},
-                                   {A::home,{366,435,292,61},L"Main menu"}};
+            if(game.paused){
+                std::vector<Button> list{{A::resume,{366,281,292,61},L"Resume"},{A::retry,{366,358,292,61},L"Restart day"},
+                                         {A::home,{366,435,292,61},L"Main menu"}};
+                if(game.stage<4 && !game.canVisitEgypt())list.push_back({A::skip,{366,512,292,61},L"Skip tutorial"});
+                return list;
+            }
             {std::vector<Button> list;
              if(game.scene==Scene::pickup) {
                  if(!game.waitingForPrize())return {};
@@ -320,8 +385,7 @@ struct View {
         if(a>=A::doomGo){pyramidAct(a);return;}
         switch(a) {
         case A::play:dayPickerParent=Scene::title;
-            if(g.profile.mapUnlocked)openAtlas(Scene::title);
-            else if(g.profile.cleared==4 || g.profile.choice==TutorialChoice::skip)g.scene=Scene::days;
+            if(g.canVisitEgypt())openAtlas(Scene::title,true);
             else if(!g.profile.cleared && g.profile.choice==TutorialChoice::undecided){
                 if(g.scene==Scene::title && framebuffer.bits){
                     outgoingMenu=std::make_unique<Surface>();
@@ -334,12 +398,23 @@ struct View {
             break;
         case A::replayIntro:g.scene=Scene::intro;g.movieTime=0;break;
         case A::worldsMenu:openAtlas(Scene::days,true);break;
+#ifdef PVZ_JOINED
+        case A::lawnPractice:if(g.canVisitEgypt())destination=0;break;
+#endif
         case A::egyptDay:atlas.fromLevel=false;g.loadDay(4);break;
+        case A::tryCounter:startPractice();break;
+        case A::playCounter:playCounter();break;
+        case A::butterCounter:playCounter(true);break;
+        case A::leavePractice:leavePractice();break;
         case A::plantNow:g.cues.push_back(Cue::rockUp);g.beginDefense();break;
         case A::seed0:case A::seed1:case A::seed2:case A::seed3:case A::seed4:case A::seed5:case A::seed6:case A::seed7:case A::seed8:case A::seed9:case A::seed10:case A::seed11:case A::seed12:case A::seed13:case A::seed14:case A::seed15:case A::seed16:case A::seed17:
             g.togglePacket(int(a)-int(A::seed0));sync();return;
-        case A::through:g.profile.choice=TutorialChoice::play;g.start(0);g.cues.push_back(Cue::pan);break;
-        case A::skip:g.profile.choice=TutorialChoice::skip;g.scene=Scene::days;break;
+        case A::through:
+            if(!g.canVisitEgypt())g.profile.choice=TutorialChoice::play;
+            g.start(0);g.cues.push_back(Cue::pan);break;
+        case A::skip:
+            if(!g.canVisitEgypt())g.profile.choice=TutorialChoice::skip;
+            openAtlas(Scene::title,true);break;
         case A::takePrize:g.takePrize();break;
         case A::days:dayPickerParent=g.scene;g.scene=Scene::days;break;
         case A::settings:g.scene=Scene::settings;break;
@@ -360,12 +435,14 @@ struct View {
         case A::discord:case A::github:case A::changes:openService(a);break;
         case A::music:g.profile.music=!g.profile.music;break;
         case A::effects:g.profile.effects=!g.profile.effects;break;
+        case A::assist:g.profile.assist=!g.profile.assist;break;
+        case A::upgrades:g.profile.gardenUpgrades=!g.profile.gardenUpgrades;break;
         case A::players:g.scene=Scene::players;break;
         case A::controls:g.scene=Scene::controls;break;
         case A::slot1:case A::slot2:case A::slot3:{
             int previous=players.active;players.active=int(a)-int(A::slot1);
             if(!players.write()){players.active=previous;failedSave=true;break;}
-            save=SaveFile(players.slot(players.active));saved=g.profile=save.read();failedSave=false;g.goHome();break;}
+            save=SaveFile(players.slot(players.active));loadProfile();g.goHome();break;}
         case A::rename:g.scene=Scene::rename;editName=name();replaceName=true;break;
         case A::confirm:{
             auto first=editName.find_first_not_of(L' ');if(first==std::wstring::npos)break;
@@ -379,7 +456,7 @@ struct View {
             else if(g.scene==Scene::days)g.scene=dayPickerParent;
             else if(g.scene==Scene::chooser && g.pyramidDay())g.showPyramid();
             else if(g.scene==Scene::chooser && atlas.fromLevel)openAtlas(atlas.parent);
-            else if(g.scene==Scene::chooser){dayPickerParent=Scene::title;g.scene=Scene::days;}
+            else if(g.scene==Scene::chooser)openAtlas(Scene::title,true);
             else if(g.scene==Scene::controls)g.scene=Scene::settings;
             else if(g.scene==Scene::album){album.close();g.scene=Scene::settings;}
             else g.goHome();
@@ -401,10 +478,10 @@ struct View {
             break;
         default:g.loadDay(int(a)-int(A::day1));break;
         }
-        if(a!=A::music && a!=A::effects)focus=0;
+        if(a!=A::music && a!=A::effects && a!=A::upgrades && a!=A::assist)focus=0;
         if(a==A::worldsMenu)g.cues.push_back(Cue::universeUp);
         else if(a==A::settings)g.cues.push_back(Cue::optionsUp);
-        else if(a==A::music || a==A::effects || a==A::controls || a==A::days || a==A::album)g.cues.push_back(Cue::tabUp);
+        else if(a==A::music || a==A::effects || a==A::upgrades || a==A::assist || a==A::controls || a==A::days || a==A::album)g.cues.push_back(Cue::tabUp);
         else if(a==A::back)g.cues.push_back(Cue::backTab);
         else if(a==A::discord || a==A::github || a==A::changes || a==A::confirm)g.cues.push_back(Cue::nextUp);
         else if(a==A::play || a==A::replayIntro)g.cues.push_back(Cue::playUp);
@@ -414,6 +491,7 @@ struct View {
         cursorTile=18;drag=false;sync();
     }
     #include "chooser_view.h"
+    #include "deck_practice.h"
     RectF seedBox(int i) const {
         if(game.beltDay())return {10-fieldShift(),float(game.beltY[i]),113.f,70.f};
         return {5-fieldShift(),87.f+75*i,119.f,75.f};
@@ -455,7 +533,7 @@ struct View {
             if(b.action>=Action::doomGo)doomPress(b.action);
             if(b.action==Action::worldsMenu)game.cues.push_back(Cue::universeDown);
             if(b.action==Action::settings)game.cues.push_back(Cue::optionsDown);
-            if(b.action==Action::music || b.action==Action::effects || b.action==Action::controls ||
+            if(b.action==Action::music || b.action==Action::effects || b.action==Action::upgrades || b.action==Action::assist || b.action==Action::controls ||
                b.action==Action::days || b.action==Action::album)game.cues.push_back(Cue::tabDown);
             if(b.action==Action::plantNow || b.action==Action::startStand)game.cues.push_back(Cue::rockDown);
             if(b.action==Action::discord || b.action==Action::github || b.action==Action::changes ||
@@ -464,7 +542,7 @@ struct View {
             if(b.action==Action::through || b.action==Action::next)game.cues.push_back(Cue::nextDown);
             sync();return;
         }
-        if(game.scene!=Scene::lawn || game.paused || game.openingPhase()<3 || game.inspecting())return;
+        if(beforePractice || game.scene!=Scene::lawn || game.paused || game.openingPhase()<3 || game.inspecting())return;
         if(game.memoryDay()){auto p=onField(x,y);if(!game.pickLoot(p.X,p.Y))game.flipCard(p.X,p.Y);sync();return;}
         if(game.powersEnabled() && powerPress(x,y))return;
         if(game.foodShop() && (within(plusBox(),x,y) || (game.confirmFood && within(priceBox(),x,y)))){
@@ -497,6 +575,17 @@ struct View {
     }
     void key(WPARAM key) {
         keyboard=true;
+        if(beforePractice){
+            if(key==VK_ESCAPE)act(Action::leavePractice);
+            else if(key=='R')act(Action::tryCounter);
+            else if(key=='B' && game.pirateIndex()==6 && trialPhase==TrialPhase::waiting)act(Action::butterCounter);
+            else if(key==VK_RETURN || key==VK_SPACE){
+                if(trialPhase==TrialPhase::complete)act(Action::leavePractice);
+                else if(trialPhase==TrialPhase::waiting)act(Action::playCounter);
+            }
+            return;
+        }
+        if(key=='T' && canPractice()){game.skipChoicePan();act(Action::tryCounter);return;}
         if(game.inWorlds()){worldKey(key);return;}
         if(game.scene==Scene::splash){if(key==VK_RETURN || key==VK_SPACE)finishSplash();return;}
         if(game.inMovie()){
@@ -752,6 +841,12 @@ struct View {
            (b.action>=Action::doomCard0 && b.action<=Action::doomCard3))return;
         RectF r=b.box;bool hot=b.enabled && (keyboard?focus==i:within(r,mouseX,mouseY));
         bool pushed=pressed==b.action && hot;
+        if(b.action==Action::playCounter || b.action==Action::butterCounter){
+            GraphicsPath path;rounded(path,r,12);
+            SolidBrush glow(Color(hot?90:45,255,242,100));g.FillPath(&glow,&path);
+            Pen base(Color(235,62,35,14),7.f),line(Color(255,255,232,81),3.5f);
+            g.DrawPath(&base,&path);g.DrawPath(&line,&path);return;
+        }
         if(b.action>=Action::song0 && b.action<=Action::song4){
             int n=album.page*Album::rows+int(b.action)-int(Action::song0);
             auto& song=album.songs[n];
@@ -769,12 +864,18 @@ struct View {
             if(hot){SolidBrush glow(Color(160,255,234,123));g.FillEllipse(&glow,r);}
             fit(g,pushed?backArrowDown:backArrow,{r.X+2,r.Y+2,r.Width-4,r.Height-4});return;
         }
-        if(b.action==Action::music || b.action==Action::effects){
+        if(b.action==Action::music || b.action==Action::effects || b.action==Action::upgrades || b.action==Action::assist){
             bool music=b.action==Action::music;
+            bool upgrades=b.action==Action::upgrades;
+            bool assist=b.action==Action::assist;
+            bool on=assist?game.profile.assist:upgrades?game.profile.gardenUpgrades:music?game.profile.music:game.profile.effects;
             drawImage(g,settingsTab,r.X,r.Y,r.Width,r.Height);
-            fit(g,(music?game.profile.music:game.profile.effects)?checkOn:checkOff,{r.X+12,r.Y+9,43,43});
-            label(g,music?L"Music":L"Sound effects",{r.X+71,r.Y,r.Width-80,r.Height},23,
+            fit(g,on?checkOn:checkOff,{r.X+12,r.Y+(r.Height-43)/2,43,43});
+            label(g,assist?L"Assist":upgrades?L"Garden upgrades":music?L"Music":L"Sound effects",{r.X+71,r.Y,r.Width-80,assist || upgrades?43.f:r.Height},23,
                   Color(255,66,48,32),true,StringAlignmentNear);
+            label(g,on?L"On":L"Off",{r.GetRight()-74,r.Y,60,assist || upgrades?43.f:r.Height},20,
+                  on?Color(255,27,92,15):Color(255,82,49,32),true,StringAlignmentFar);
+            if(upgrades || assist)label(g,assist?L"Buy Plant Food and powers with coins":L"Sun, Plant Food slot and shovel bonus",{r.X+71,r.Y+32,r.Width-80,27},16,Color(255,78,58,36),true,StringAlignmentNear);
             if(hot){GraphicsPath p;rounded(p,r,9);Pen pen(Color(255,255,233,133),3);g.DrawPath(&pen,&p);}
             return;
         }
@@ -846,7 +947,7 @@ struct View {
         if(game.pendingPower>=0)return std::wstring(L"Click again to buy ")+powerTitle[game.pendingPower]+L" for "+std::to_wstring(powerRule[game.pendingPower].price)+L" coins.";
         if(game.shootingGallery()){
             if(game.feedbackTime>0)return game.feedback;
-            return !game.shotsFired && !game.deckReplay?cannonText[0]:L"";
+            return !game.shotsFired && game.cannonLesson()?cannonText[0]:L"";
         }
         if(game.memoryDay())return game.memoryHint();
         if(game.powerDay())return powerHint();
@@ -1154,7 +1255,7 @@ struct View {
             lawn(g);
             panOffset=0;
         }
-        title(g,game.egypt()?game.levelName():name()+L"'s House",{136,660,752,72},46);
+        title(g,game.egypt()?game.levelName():name()+L"'s House",canPractice()?RectF(397,660,519,72):RectF(136,660,752,72),46);
     }
     void scatter(Graphics& g,const Debris& piece) {
         double age=piece.age;
@@ -1352,8 +1453,21 @@ struct View {
                 lawnPlant(game.selected,id,game.time,x,y);
             }
         }
-        renderingField=false;g.Restore(state);
-        if(game.inspecting())return;
+        renderingField=false;
+        if(game.inspecting()){g.Restore(state);return;}
+        // Keep tile markers in the same camera transform as the actors.
+        if(game.shootingGallery())cannonFeedback(g);
+        else if(game.pirateDay())for(auto& z:game.zombies)if(z.perch>=0 && z.hp>0 && z.actionTime<=0){
+            float x=float(Game::cx(z.perch)),y=float(Game::cy(z.perch)+26);
+            // The marker drains during the actual pre-lift wait, including
+            // freezes. A full ring marks the destination during approach.
+            float part=float(std::clamp(z.cool/birdPlantLiftingWaitTime,0.,1.));
+            Pen edge(Color(225,59,24,12),8.f),warning(part<.34f?Color(255,255,85,55):Color(255,255,221,74),4.f);
+            g.DrawEllipse(&edge,x-36,y-11,72.f,22.f);
+            g.DrawArc(&warning,x-36,y-11,72.f,22.f,-90.f,360.f*part);
+        }
+        g.Restore(state);
+        if(beforePractice){practiceHud(g);return;}
         drawHud(g);
         if(game.replayStar() && game.openingPhase()==3)goalMeters(g);
         if(game.hasFood() && game.scene==Scene::lawn && game.openingPhase()==3)drawFood(g);
@@ -1417,10 +1531,32 @@ struct View {
                                static_cast<uint32_t*>(img.bits)+size_t(j)*img.width+(left-x),right-left);
     }
     void drawPackets(){
-        for(int i=0;i<game.requiredPackets();++i){
+        for(int i=0;i<game.packetCount;++i){
             int seed=game.packetOrder[i];
             int style=game.sun<Game::seed(seed).cost?1:game.scene!=Scene::lawn?2:game.selected==Kind(seed)?3:0;
             paintPacket(packetImage(seed,style),seedBox(i));
+        }
+    }
+    void cannonFeedback(Graphics& g){
+        for(int row=0;row<5;++row){
+            int tile=row*9+3;
+            double remaining=game.plants[tile].timer;
+            if(remaining<=0)continue;
+            float x=float(Game::cx(tile)),y=float(Game::cy(tile)+32);
+            SolidBrush dark(Color(220,44,25,12)),lime(Color(255,194,247,57));
+            g.FillRectangle(&dark,x-32,y,64.f,9.f);
+            g.FillRectangle(&lime,x-30,y+2,60.f*float(std::clamp(1.-remaining/cocoWait,0.,1.)),5.f);
+        }
+        for(auto& hit:game.cannonAwards){
+            bool combo=hit.tier>=0;
+            float x=std::clamp(float(hit.x),210.f,850.f);
+            float y=float(std::max(148.,Game::cy(hit.row*9)-50-33*hit.age));
+            auto a=combo?combos[hit.tier]:Streak{0,1,255,236,126};
+            Color tint(255,a.r,a.g,a.b);
+            if(combo)outlined(g,comboCheers[hit.cheer],{x-168,y-27,336,38},24,tint);
+            auto points=L"+"+std::to_wstring(hit.points);
+            if(combo)points+=L"  (x"+std::to_wstring(a.multiplier)+L")";
+            outlined(g,points,{x-160,y+6,320,43},combo?32.f:26.f,tint);
         }
     }
     void drawHud(Graphics& g) {
@@ -1428,7 +1564,7 @@ struct View {
         int opening=game.openingPhase();
         bool explainDig=game.secondCountdown && game.time<0;
         HudState state{game.stage,game.shownCoins(),opening,game.selected==Kind::shovel,
-                       game.lesson,playing,game.banner>0 || game.finalBanner(),game.finalBanner(),game.spawned!=0,game.powerLesson(),
+                       game.lesson,playing,game.banner>0 || game.finalBanner(),game.finalBanner(),game.spawned!=0,game.powerLesson(),game.profile.assist,
                        playing && (opening==3 || explainDig)?hint():L""};
         int width=framebuffer.width,height=framebuffer.height;
         if(hudLayer.width!=width || hudLayer.height!=height || !lastHud || *lastHud!=state) {
@@ -1469,7 +1605,7 @@ struct View {
             if(game.shootingGallery()){
                 wood(g,{12-fieldShift(),9,238,87});
                 label(g,L"Score: "+std::to_wstring(game.galleryScore),{18-fieldShift(),13,226,38},28);
-                label(g,L"Target: "+std::to_wstring(flockMinScore),{18-fieldShift(),51,226,32},23,Color(255,255,226,134));
+                label(g,L"Target: "+std::to_wstring(game.course().target),{18-fieldShift(),51,226,32},23,Color(255,255,226,134));
             }
             return;
         }
@@ -1477,7 +1613,7 @@ struct View {
         if(opening==3 && game.lesson!=Lesson::dig)drawPackets();
         if(opening==3 && game.lesson!=Lesson::dig)
             label(g,std::to_wstring(int(std::lround(game.displayedSun))),{73-fieldShift(),6,91,54},33);
-        for(int i=0;i<game.requiredPackets();++i)if(opening==3 && game.lesson!=Lesson::dig && game.cooldown[game.packetOrder[i]]>0) {
+        for(int i=0;i<game.packetCount;++i)if(opening==3 && game.lesson!=Lesson::dig && game.cooldown[game.packetOrder[i]]>0) {
             int seed=game.packetOrder[i];
             auto r=seedBox(i);float f=float(game.cooldown[seed]/Game::seed(seed).recharge);
             g.FillRectangle(&charge,r.X+4,r.Y+3,r.Width-8,(r.Height-7)*f);
@@ -1522,8 +1658,8 @@ struct View {
         if((bank && game.profile.coins) || game.buyDrill()) {
             buttonSkin(g,hudBack,{695-left,16,155,43});
             fit(g,hudCoin,{682-left,14,55,55});
-            label(g,std::to_wstring(game.shownCoins()),{733-left,16,78,44},game.shownCoins()>999999?17.f:game.shownCoins()>9999?22.f:30.f);
-            fit(g,hudCoinAdd,{808-left,18,48,48});
+            label(g,std::to_wstring(game.shownCoins()),{733-left,16,game.profile.assist?78.f:110.f,44},game.shownCoins()>999999?17.f:game.shownCoins()>9999?22.f:30.f);
+            if(game.profile.assist)fit(g,hudCoinAdd,{808-left,18,48,48});
         }
         if(game.scene==Scene::lawn && !game.paused){
             if(game.openingPhase()>=0 && game.openingPhase()<3)openingText(g,game.openingPhase());
@@ -1598,9 +1734,14 @@ struct View {
             g.SetInterpolationMode(InterpolationModeBilinear);
             g.Clear(Color(255,23,27,25));position(g,layout);
             float margin=std::min(278.f,layout.x/layout.scale);
+#ifdef PVZ_JOINED
+            float w=1024+2*margin,h=w*.75f;
+            drawImage(g,31000,(1024-w)/2,(768-h)*.30f,w,h);
+#else
             float artScale=std::max(1.f,(1024+2*margin)/1136.f);
             float w=1136*artScale,h=768*artScale;
             drawImage(g,titleImage,(1024-w)/2,(768-h)*.67f,w,h);
+#endif
         } else if(id==noteEgypt || id==pirateLetter){
             Graphics g(layer.bitmap.get());quality(g);position(g,layout);
             g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
@@ -1667,7 +1808,7 @@ struct View {
         actor(prizeTwinkle,age,x,y+58*size,false,size*.8);
         if(age<prizeSpawnDuration)actor(prizeSpawn,age,x,y+47,false,1,false);
         if(game.stage==3)overlay(tacoImage,{x-55*size,y-39*size,110*size,78*size});
-        else if(game.starReward())overlay(game.failedStar()?emptyStar:starPickup,{x-56*size,y-56*size,112*size,112*size});
+        else if(game.starReward() || game.cannonChallenge())overlay(game.failedStar()?emptyStar:starPickup,{x-56*size,y-56*size,112*size,112*size});
         else if(game.bagPrize())overlay(moneyBag,{x-53*size,y-53*size,106*size,106*size});
         else if(game.beltDay())overlay(game.seaFinale()?seaActivator:pyramidActivator,{x-61*size,y-61*size,122*size,122*size});
         else if(game.noteDay())overlay(game.pirateDay()?seaPaper:noteGround,{x-43*size,y-43*size,86*size,86*size});
@@ -1688,6 +1829,17 @@ struct View {
     }
     void drawAward(Graphics& g) {
         RectF banner{83,52,858,98};
+        if(game.cannonChallenge()){
+            label(g,game.deckReplay?(game.newRecord?L"New best!":L"Challenge complete!"):L"Medal earned!",banner,55,Color::White);
+            label(g,game.levelName(),{195,232,632,70},44,Color::White);
+            auto ink=Color(255,70,44,21);
+            label(g,L"Score  "+std::to_wstring(game.galleryScore),{405,304,410,54},37,ink,true,StringAlignmentNear);
+            label(g,L"Best  "+std::to_wstring(game.profile.cannonBest[game.cannonIndex()]),{405,359,410,41},26,ink,true,StringAlignmentNear);
+            const wchar_t* reward=game.cannonIndex()==2?(game.profile.gardenUpgrades?L"Shovel Bonus earned! Dig up a plant to get 25% of its sun back.":L"Shovel Bonus earned! Turn on Garden upgrades to use it."):
+                game.cannonIndex()==0?L"Cannons Away II is open!":L"Cannons Away III is open!";
+            label(g,reward,{405,401,404,91},23,ink,true,StringAlignmentNear,true);
+            return;
+        }
         if(game.starReward()){
             label(g,game.mowerFailed?protectText[3]:game.failedStar()?starAdvice[5]:deliveryText[2],banner,game.mowerFailed?30:60,Color::White);
             label(g,game.levelName(),{195,232,632,70},46,Color::White);
@@ -1732,7 +1884,7 @@ struct View {
     void speech(bool penny,float left) {
         float scale=viewport.scale;
         int w=std::max(1,int(std::ceil(360*scale))),h=std::max(1,int(std::ceil(235*scale)));
-        int lineKey=game.lines+(game.pirateDay()?2000:0)+((game.mowerGoal() || game.extraMemory())?1100+game.stage*4:game.finalTalk?(game.afterTrophy?700:600)+(game.delivery()?200:0):game.powerSalesTalk?500:game.powerDay()?400:game.buyTalk?300:game.talkingFood()?200:game.egypt()?100:0);
+        auto lineKey=std::make_pair(game.egypt()?game.egyptLine().text:finale[game.lines],penny);
         if(cachedLine!=lineKey || speechLayer.width!=w || speechLayer.height!=h){
             speechLayer.resize(w,h);
             auto& bubble=art[speechBubble];
@@ -1747,7 +1899,7 @@ struct View {
             quality(layer);layer.ScaleTransform(scale,scale);
             StringFormat fmt;fmt.SetAlignment(StringAlignmentCenter);fmt.SetLineAlignment(StringAlignmentCenter);
             SolidBrush ink(Color(255,43,35,26));
-            layer.DrawString(game.egypt()?game.egyptLine().text:finale[game.lines],-1,penny?&pennyDialogue:&daveDialogue,RectF(27,10,305,156),&fmt,&ink);
+            layer.DrawString(lineKey.first,-1,penny?&pennyDialogue:&daveDialogue,RectF(27,10,305,156),&fmt,&ink);
             label(layer,L"TAP TO CONTINUE",{32,159,295,37},21,Color(255,57,47,36));
             cachedLine=lineKey;
         }
@@ -1762,8 +1914,8 @@ struct View {
         const double t=game.movieTime;
         if(t<.1)return;
         warmLandscape(width,height);
-        const bool talk=game.stage==5 && game.profile.progress()<2 || game.stage==6 && game.profile.progress()<3 ||
-                        game.stage==9 && game.profile.progress()<6 || game.powerDay() || game.stage==Game::pirateStage && !game.deckReplay || game.stage==4 && !game.profile.mapUnlocked;
+        const bool talk=game.stage==5 && game.profile.progress()<2 || game.profile.assist && game.stage==6 && game.profile.progress()<3 ||
+                        game.profile.assist && game.stage==9 && game.profile.progress()<6 || game.cannonChallenge() && !game.deckReplay || game.powerDay() || game.stage==Game::pirateStage && !game.deckReplay || game.stage==4 && !game.profile.mapUnlocked;
         if(talk && t>=.22 && t<.46){
             if(t<.27)prepareActor(daveArrive,daveZoom);
             else if(t<.32)prepareActor(daveIdle,daveZoom);
@@ -1849,11 +2001,14 @@ struct View {
             label(g,askTutorial,{250,165,524,110},38,Color(255,255,222,150),true,StringAlignmentCenter,true);break;
         case Scene::chooser:
             drawChooser();
+            if(canPractice() && !game.presentingChoices()){
+                auto list=buttons();button(g,list.back(),int(list.size())-1);
+            }
             if(failedSave)label(g,L"Progress could not be saved.",{274,716,476,36},18,Color(255,255,217,122));
             return;
-        case Scene::days:shade(g);card(g,{212,161,600,game.canVisitEgypt()?490.f:447.f});title(g,L"Choose a day",{238,179,548,65},42);
+        case Scene::days:shade(g);card(g,{212,161,600,game.canVisitEgypt()?490.f:447.f});title(g,L"Tutorial replays",{238,179,548,65},42);
             label(g,name()+L"'s House",{238,240,548,29},19,Color(255,235,220,184));break;
-        case Scene::settings:shade(g);card(g,{274,175,476,album.songs.empty()?410.f:478.f});title(g,L"Options",{300,191,424,69},42);break;
+        case Scene::settings:shade(g);card(g,{274,72,476,album.songs.empty()?540.f:604.f});title(g,L"Options",{300,89,424,69},42);break;
         case Scene::album:{
             shade(g);card(g,{169,60,686,642});title(g,L"Soundtrack",{259,76,506,66},43);
             auto& song=album.songs[album.current];
@@ -1873,8 +2028,8 @@ struct View {
             break;}
         case Scene::controls:{
             shade(g);card(g,{220,158,584,452});title(g,L"Controls",{245,179,534,62},40);
-            const wchar_t* binds[][2]={{L"Mouse",L"Drag a packet or click packet, then tile"},{L"1 \u2013 4  /  S",L"Choose a seed packet or the shovel"},
-                {L"Arrows  /  Enter",L"Move across the lawn and plant"},{L"C",L"Collect a coin or sun"},{L"Space  /  Esc",L"Pause or cancel a selection"}};
+            const wchar_t* binds[][2]={{L"Mouse",L"Drag a packet or click packet, then tile"},{L"1 \u2013 6  /  S",L"Choose a seed packet or the shovel"},
+                {L"Arrows  /  Enter",L"Move across the lawn and plant"},{L"C  /  P",L"Collect a pickup or select Plant Food"},{L"Space  /  Esc",L"Pause or cancel a selection"}};
             for(int i=0;i<5;++i){label(g,binds[i][0],{249,261.f+i*47,153,40},19,Color(255,255,226,143),true,StringAlignmentNear);
                 label(g,binds[i][1],{406,261.f+i*47,370,40},17,Color::White,false,StringAlignmentNear);}
             break;}
@@ -1895,17 +2050,17 @@ struct View {
         case Scene::lawn:if(game.paused && game.leavePyramid){
                 shade(g);card(g,{225,201,574,354});title(g,doomTextLeaveGameHeader,{237,221,550,75},38);
                 label(g,doomTextLeaveGame,{256,295,512,127},25,Color::White,true,StringAlignmentCenter,true);
-            }else if(game.paused){shade(g);card(g,{318,158,388,399});title(g,L"Paused",{337,182,350,72},45);}break;
+            }else if(game.paused){shade(g);card(g,{318,158,388,game.stage<4 && !game.canVisitEgypt()?458.f:399.f});title(g,L"Paused",{337,182,350,72},45);}break;
         case Scene::lost:shade(g,173);card(g,{243,223,538,339});if(game.shootingGallery()){
                 label(g,cannonText[2],{257,233,509,100},24,Color::White,true,StringAlignmentCenter,true);
-                label(g,L"Score: "+std::to_wstring(game.galleryScore)+L" / "+std::to_wstring(flockMinScore),{255,337,514,44},28);
+                label(g,L"Score: "+std::to_wstring(game.galleryScore)+L" / "+std::to_wstring(game.course().target),{255,337,514,44},28);
             }else if(game.lostPlant){
                 label(g,protectText[4],{255,229,514,95},23,Color::White,true,StringAlignmentCenter,true);
             }else{
                 title(g,L"The zombies got through!",{259,244,506,80},34);
                 if(!game.protectDay())fit(g,lostBrain,{391,52,242,157});
             }
-            label(g,game.egypt()?game.levelName():L"Try another defense on Day "+std::to_wstring(game.stage+1)+L".",{265,320,494,39},20,Color::White,false);break;
+            if(!game.shootingGallery())label(g,game.egypt()?game.levelName():L"Try another defense on Day "+std::to_wstring(game.stage+1)+L".",{265,320,494,39},20,Color::White,false);break;
         case Scene::reward:{
             if(game.readingNote()){narrator(g);break;}
             bool unlocked=game.afterTrophy && (game.stage==Game::trialFor(int(Kind::three)) || game.stage==Game::trialFor(int(Kind::kernel)));
@@ -1918,7 +2073,7 @@ struct View {
                 fit(g,mapIconKeyEgypt,{404,y,34,34});
                 outlined(g,L"+1 Egyptian Key",{433,y,183,34},25,Color::White);
             }
-            if(game.starReward()){overlay(game.failedStar()?emptyStar:starPickup,{204,340,181,181});break;}
+            if(game.starReward() || game.cannonChallenge()){overlay(game.failedStar()?emptyStar:starPickup,{204,340,181,181});break;}
             if(game.bagPrize()){overlay(moneyBag,{217,363,148,148});break;}
             if(game.beltDay()){overlay(game.seaFinale()?seaActivator:pyramidActivator,{201,335,187,187});break;}
             if(game.stage==6 || game.stage==7){overlay(game.stage==6?egyptKeyReward:powerJar,{217,363,148,148});break;}
@@ -2021,7 +2176,8 @@ LRESULT CALLBACK windowProc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SIZE:
         view->last=Clock::now();InvalidateRect(window,nullptr,FALSE);return 0;
     case WM_KILLFOCUS:
-        if(view->game.scene==Scene::lawn){view->game.paused=true;view->game.holding=false;view->game.selected=Kind::none;}
+        if(view->beforePractice)view->leavePractice();
+        else if(view->game.scene==Scene::lawn){view->game.paused=true;view->game.holding=false;view->game.selected=Kind::none;}
         view->down=false;view->drag=false;view->pressed.reset();view->sync();
         InvalidateRect(window,nullptr,FALSE);return 0;
     case WM_CAPTURECHANGED:
@@ -2035,6 +2191,12 @@ LRESULT CALLBACK windowProc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
             view->bookKey(GET_WHEEL_DELTA_WPARAM(wp)<0?VK_RIGHT:VK_LEFT);
             return 0;
         }
+#ifdef PVZ_JOINED
+        if(view->game.scene==Scene::universe){
+            view->worldKey(GET_WHEEL_DELTA_WPARAM(wp)<0?VK_NEXT:VK_PRIOR);
+            return 0;
+        }
+#endif
         POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
         ScreenToClient(window,&pt);
         auto pos=view->viewport.point(pt.x,pt.y);
@@ -2114,6 +2276,30 @@ static int runGame(HWND window,View& view) {
             TranslateMessage(&msg);DispatchMessageW(&msg);
         }
         auto& g=view.game;
+#ifdef PVZ_JOINED
+        if(view.destination!=View::homeCampaign){
+            int destination=std::exchange(view.destination,View::homeCampaign);
+            try {
+                view.saveProfile();
+                adventure::Host host{
+                    [&](const std::string& id){view.recordBattle(id);},
+                    [&](bool on){view.sound.mapPlayback(g,on);},
+                    [&](int world){
+                        view.atlas.tab=world-1;
+                        g.profile.adventure.lastWorld=world;
+                        view.saveProfile();
+                    }
+                };
+                if(!adventure::visit(window,g.profile.adventure,std::move(host),
+                                     g.profile.music,g.profile.effects,destination,false))return 0;
+            }catch(const std::exception& e){
+                MessageBoxA(window,e.what(),"World map - Check your content folder",MB_ICONERROR);
+            }
+            previousRate=-1;view.last=Clock::now();view.sync();
+            InvalidateRect(window,nullptr,FALSE);
+            continue;
+        }
+#endif
         bool animate=view.animating();
         int rate=g.scene==Scene::album && animate?15:IsIconic(window)?0:animate?60:g.scene==Scene::splash?10:g.scene==Scene::rename?2:view.failedSave?1:0;
         auto now=Clock::now();
@@ -2152,21 +2338,205 @@ static int runGame(HWND window,View& view) {
     }
 }
 
+#ifdef PVZ_JOINED
+static void campaignChecks(HINSTANCE instance){
+    auto expect=[](bool pass,const char* what){if(!pass)throw std::runtime_error(what);};
+    std::ofstream log("native-check.txt",std::ios::app);
+    View view(std::filesystem::path{});
+    auto& game=view.game;
+    auto window=createWindow(instance,view);
+    expect(window!=nullptr,"Campaign window");
+    game.profile.music=game.profile.effects=false;
+    view.saved=game.profile;
+    auto capture=[&](const wchar_t* name,int width=1366,int height=768){
+        view.compose(width,height);
+        const CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
+        expect(view.framebuffer.bitmap->Save(name,&png)==Ok,"Campaign frame");
+    };
+    auto click=[&](Action a){
+        for(auto& b:view.buttons())if(a==b.action){
+            auto x=b.box.X+b.box.Width/2,y=b.box.Y+b.box.Height/2;
+            view.pointerDown(x,y);view.pointerUp(x,y);return;
+        }
+        throw std::runtime_error("Missing title control");
+    };
+    view.finishSplash();capture(L"campaign-title.png");
+    capture(L"campaign-title-compact.png",850,638);
+    std::wstring requestedUrl;
+    view.captureLink=&requestedUrl;
+    click(Action::github);
+    expect(requestedUrl==L"https://github.com/DeadHaven-dev/PVZ2_WindowPort"&&game.scene==Scene::title,"Campaign GitHub shortcut");
+    view.captureLink=nullptr;
+    log<<"GitHub shortcut passed.\n";
+    click(Action::changes);expect(game.scene==Scene::service&&view.updatePage==0,"Campaign hammer");
+    capture(L"campaign-news.png");click(Action::nextPage);expect(view.updatePage==1,"Campaign older page");
+    capture(L"campaign-news-previous.png");
+    click(Action::previousPage);expect(view.updatePage==0,"Campaign newest page");click(Action::back);
+    click(Action::play);expect(game.scene==Scene::intro,"Opening movie");
+    game.movieTime=1.8;capture(L"campaign-intro.png");
+    view.key(VK_ESCAPE);expect(game.scene==Scene::tutorialPrompt,"Tutorial prompt");
+    capture(L"campaign-question.png");
+    view.saved.choice=TutorialChoice::skip;
+    click(Action::skip);expect(game.scene==Scene::universe&&game.available(4)&&!game.available(5),"Skip to Worlds");
+    view.key(VK_ESCAPE);expect(game.scene==Scene::title,"Return to title");
+    click(Action::play);expect(game.scene==Scene::universe,"Return after skipping");
+    view.key(VK_ESCAPE);game.profile.choice=TutorialChoice::undecided;view.saved=game.profile;
+    click(Action::play);view.key(VK_ESCAPE);view.saved.choice=TutorialChoice::play;
+    click(Action::through);expect(game.scene==Scene::lawn&&game.stage==0,"Tutorial start");
+    view.key(VK_SPACE);capture(L"campaign-paused.png");
+    view.saved.choice=TutorialChoice::skip;
+    click(Action::skip);expect(game.scene==Scene::universe&&!game.paused,"Pause skip");
+    view.key(VK_ESCAPE);
+    game.profile.choice=TutorialChoice::play;
+    game.profile.cleared=4;game.profile.mapUnlocked=true;
+    view.saved=game.profile;
+    for(int i=0;i<4;++i){
+        game.start(i);expect(game.scene==Scene::lawn&&game.stage==i,"Campaign tutorial");
+        capture((L"campaign-lawn-"+std::to_wstring(i+1)+L".png").c_str());
+    }
+    game.goHome();click(Action::play);expect(game.scene==Scene::universe,"Returning player Worlds");
+    capture(L"campaign-worlds.png");
+    auto tap=[&](RectF box){
+        float x=box.X+box.Width/2,y=box.Y+box.Height/2;
+        view.pointerDown(x,y);view.pointerUp(x,y);
+    };
+    auto visit=[&](int world,Scene scene){
+        expect(view.destination==world,"Wrong world selected");
+        auto saved=game.profile;
+        expect(adventure::visit(window,game.profile.adventure,{},false,false,world,true),"Return from battle map");
+        expect(GetWindowLongPtrW(window,GWLP_USERDATA)==(LONG_PTR)&view &&
+               GetWindowLongPtrW(window,GWLP_WNDPROC)==(LONG_PTR)windowProc &&
+               game.profile==saved && game.scene==scene,"Campaign restoration");
+        view.destination=View::homeCampaign;
+    };
+    view.key(VK_ESCAPE);click(Action::settings);click(Action::days);
+    capture(L"campaign-replays.png");click(Action::lawnPractice);visit(0,Scene::days);
+    click(Action::back);click(Action::back);click(Action::play);
+    capture(L"campaign-worlds-first-compact.png",850,638);
+    auto direct=[&](int index){
+        tap(view.islandBox(index));
+        expect(view.destination==index+1 && view.atlas.tab==index && game.scene==Scene::universe &&
+               game.profile.adventure.lastWorld==index+1,"Adventure island must open its 13.6.3 map");
+        visit(index+1,Scene::universe);
+    };
+    direct(0);direct(1);
+    expect(!game.profile.pirateUnlocked,"Opening Adventure changed a story gate");
+    view.key(VK_LEFT);view.key(VK_RETURN);visit(1,Scene::universe);
+    capture(L"campaign-worlds-return.png");
+    for(int i=0;i<2;++i){
+        auto card=view.islandBox(i);
+        expect(view.worldHit(card.X+card.Width/2,653)==View::nothing,"Unexpected button below Adventure counter");
+    }
+    view.key('C');expect(game.scene==Scene::map && view.atlas.world==0,"Egypt story shortcut");
+    capture(L"campaign-egypt.png");tap(view.adventureBox());visit(1,Scene::map);
+    view.key(VK_ESCAPE);
+    view.key(VK_RIGHT);view.key('C');expect(game.scene==Scene::worldPreview,"Pirate story shortcut");
+    capture(L"campaign-pirate-preview.png");
+    tap(view.previewAdventure());visit(2,Scene::worldPreview);
+    tap(view.inspectBox());expect(game.scene==Scene::map && view.atlas.world==1,"Pirate map");
+    capture(L"campaign-pirates.png");tap(view.adventureBox());visit(2,Scene::map);
+    view.key(VK_ESCAPE);
+    for(int i=2;i<View::worldCount;++i){
+        if(i%4==0)tap(view.pageBox(1));
+        expect(view.worldPage()==i/4,"Island paging");
+        if(i==4){capture(L"campaign-worlds-middle.png");capture(L"campaign-worlds-compact.png",850,638);}
+        if(i==8)capture(L"campaign-worlds-last.png");
+        direct(i);
+    }
+    view.key(VK_ESCAPE);click(Action::play);
+    expect(view.atlas.tab==10 && view.worldPage()==2,"Remember last world");
+    view.key(VK_RIGHT);expect(view.atlas.tab==0,"Keyboard wrap to Egypt");
+    view.key(VK_PRIOR);expect(view.worldPage()==2,"Previous page wrap");
+    view.key(VK_NEXT);expect(view.worldPage()==0,"Next page wrap");
+    view.key('C');expect(game.scene==Scene::map && view.atlas.world==0,"Classic keyboard shortcut");
+    tap(view.tabRect(3));expect(view.destination==6,"Far Future shortcut");
+    view.destination=View::homeCampaign;
+    view.key(VK_ESCAPE);expect(game.scene==Scene::title,"One exit to title");
+    // Use only isolated fixtures. No --test code reads or rewrites a live garden.
+    auto scratch=std::filesystem::temp_directory_path()/("pvz2-atlas-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64()));
+    auto original=adventure::oldProgressFile(scratch,0),second=adventure::oldProgressFile(scratch,1);
+    expect(replaceSave(original,"tutorial1\ntutorial2\negypt3\npirate7\n"),"Legacy clear fixture");
+    expect(replaceSave(second,"tutorial1\n"),"Second garden fixture");
+    view.players=PlayerSlots(scratch/"profile.dat");
+    view.save=SaveFile(view.players.slot(0));
+    expect(replaceSave(view.players.slot(0),"PVZ2-T1 2 0 0 73 0 0 0\n"),"Original save fixture");
+    view.loadProfile();view.importAdventure(scratch);
+    expect(game.canVisitEgypt() && game.profile.cleared==2 && game.profile.coins==73 &&
+           game.profile.adventure.wins.contains("pirate7") && game.profile.egyptCleared==0,"Migrate without claiming story days");
+    game.profile.adventure.lastWorld=3;view.saveProfile();
+    auto oldCopy=game.profile;
+    std::vector<bool> playback;
+    adventure::Host fixture{
+        [&](const std::string& id){view.recordBattle(id);},
+        [&](bool playing){playback.push_back(playing);}
+    };
+    expect(adventure::visit(window,game.profile.adventure,fixture,false,false,3,true),"Win in temporary profile");
+    expect(playback==std::vector<bool>{true,false,true},"Map audio should hold only during battle");
+    auto stale=oldCopy;
+    stale.adventure.wins.insert("future1");
+    expect(view.save.write(stale,oldCopy),"Second window merge");
+    view.loadProfile();
+    expect(game.profile.adventure.lastWorld==3 && game.profile.adventure.wins.contains("cowboy1") &&
+           game.profile.adventure.wins.contains("future1") && game.profile.adventure.wins.contains("pirate7") &&
+           game.profile.coins==73 && game.canVisitEgypt() && !game.profile.music && !game.profile.effects,"Reload merged profile");
+    game.goHome();click(Action::play);capture(L"campaign-worlds-saved.png");
+    view.key(VK_ESCAPE);view.act(Action::slot2);view.importAdventure(scratch);view.saveProfile();
+    expect(view.players.active==1 && game.profile.cleared==1 && !game.canVisitEgypt() &&
+           game.profile.adventure.wins.size()==1 && game.profile.adventure.lastWorld==1,"Isolated second garden");
+    view.act(Action::slot3);view.importAdventure(scratch);
+    expect(!game.profile.cleared && !game.canVisitEgypt() && game.profile.adventure.wins.empty(),"Fresh third garden");
+    view.act(Action::slot1);
+    expect(game.profile.adventure.wins.contains("cowboy1") && game.profile.coins==73,"Restore original garden");
+    for(auto path:{original,second,view.players.slot(0),view.players.slot(1),view.players.slot(2),scratch/"profile.dat.players"})
+        std::filesystem::remove(path);
+    std::filesystem::remove(original.parent_path());std::filesystem::remove(scratch);
+    log<<"Legacy save import, separate players, battle win, stale save merge, music handoff and reload passed.\n";
+    log<<"All 11 Adventure islands opened 13.6.3 maps directly. Adventure counters, story shortcuts, gates, practice lessons, map return, paging and last world passed.\n";
+    log<<"Campaign title, hammer, window return, intro, skip at prompt and pause, Play to Worlds, four tutorials, Egypt and Pirate Seas maps. Album tracks "<<view.album.songs.size()<<"\n";
+    expect(view.album.songs.size()>=95,"Soundtrack import");
+    DestroyWindow(window);log<<"CAMPAIGN PASS\n";
+}
+#endif
+
 #ifndef PORT_TEST
-int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
+int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int show) {
     SetProcessDPIAware();
     GdiplusStartupInput input; ULONG_PTR token{};
     if (GdiplusStartup(&token,&input,nullptr)!=Ok) return 1;
     int result=1;
+#ifdef PVZ_JOINED
+    auto initialized=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    bool testing=std::wstring(args)==L"--test";
+#endif
     try {
+#ifdef PVZ_JOINED
+        wchar_t exe[32768];GetModuleFileNameW(nullptr,exe,32768);
+        std::filesystem::current_path(std::filesystem::path(exe).parent_path());
+        if(testing){
+            result=adventure::checks(instance);
+            MSG quit{};
+            while(PeekMessageW(&quit,nullptr,WM_QUIT,WM_QUIT,PM_REMOVE)){}
+            if(!result)campaignChecks(instance);
+        }
+        else
+#endif
+        {
         View view;
         HWND window=createWindow(instance,view);
         if (!window) throw std::runtime_error("Could not create game window");
         ShowWindow(window,show);
         result=runGame(window,view);
+        }
     } catch (const std::exception& e) {
+#ifdef PVZ_JOINED
+        if(testing)std::ofstream("native-check.txt",std::ios::app)<<"FAIL "<<e.what()<<"\n";
+        else
+#endif
         MessageBoxA(nullptr,e.what(),"PvZ2 Windows",MB_OK|MB_ICONERROR);
     }
+#ifdef PVZ_JOINED
+    if(SUCCEEDED(initialized))CoUninitialize();
+#endif
     GdiplusShutdown(token);
     return result;
 }

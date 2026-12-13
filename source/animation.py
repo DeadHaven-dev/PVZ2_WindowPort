@@ -56,6 +56,7 @@ class Layer:
     tint: tuple = (255, 255, 255)
     subframe: int = 0
     speed: float = 1.0
+    slot: int = 0
 
 
 class Animation:
@@ -101,6 +102,7 @@ class Animation:
         _, count, _, _ = self.values("iHhh")
         layers, labels, frames = {}, {}, []
         self.commands = {}
+        self.samples = []
         for frame in range(count):
             flags = self.number("B")
             if flags & 1:
@@ -115,7 +117,7 @@ class Animation:
                     instance = self.string() if options & 4096 else ""
                     speed = self.number("i") / 65536 if options & 2048 else 1
                     layers[index] = Layer(bool(options & 32768), resource, frame, matrix(),
-                                          instance, subframe=preload, speed=speed)
+                                          instance, subframe=preload, speed=speed, slot=index)
             if flags & 4:
                 for _ in range(self.count()):
                     options = self.number("H")
@@ -144,6 +146,7 @@ class Animation:
             if flags & 32:
                 for _ in range(self.number("B")):
                     command, argument = self.string(), self.string()
+                    if command=="PlaySample":self.samples.append((frame,argument))
                     self.commands.setdefault(command, []).append(frame)
             frames.append([layers[i] for i in sorted(layers)])
         return name, labels, frames

@@ -68,8 +68,8 @@
     bool powerSalesTalk=false;
     int bagLine=1,pendingPower=-1;
     bool powerDay() const {return stage==8;}
-    bool powersEnabled() const {return powerDay() || ((stage>=9 || (repeatEgypt && profile.progress()>=5)) && !memoryDay() && !shootingGallery() && !planning);}
-    bool bagPrize() const {return !starReward() && (stage==9 || stage==10 || stage==pirateStage+3 || stage==pirateStage+5 || deckReplay || repeatEgypt);}
+    bool powersEnabled() const {return powerDay() || (!deckPractice && profile.assist && (stage>=9 || (repeatEgypt && profile.progress()>=5)) && !memoryDay() && !shootingGallery() && !planning);}
+    bool bagPrize() const {return !cannonChallenge() && !starReward() && (stage==9 || stage==10 || stage==pirateStage+3 || stage==pirateStage+5 || deckReplay || repeatEgypt);}
     bool powerLesson() const {return powerDay() && demonstration>=0;}
     static constexpr double tossTime=1.25;
     static double tossProgress(const Zombie& z){return std::clamp(1.-z.lift/tossTime,0.,1.);}
@@ -178,7 +178,8 @@
         Zombie* best=nullptr;
         double nearest=1.e9;
         for(auto& z:zombies){
-            if(z.hp<=0 || z.headless || z.x>1075)continue;
+            if(z.hp<=0 || z.headless || z.x>1075 || z.crew==Zombie::turret ||
+               z.crew==Zombie::parrot || z.barrel>0 || z.swingAge>=0 || z.raidWait>0)continue;
             auto b=hitRect(z);
             double foot=cy(z.row*9)+gameData::walkerFoot-liftHeight(z);
             double x0=b.x-int(b.w)/2,y0=b.y-b.h;
