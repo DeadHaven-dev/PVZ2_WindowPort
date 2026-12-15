@@ -22,6 +22,7 @@ if(PVZ_MODERN)
   if(PVZ_PORT_CACHE)
     set(plate "campaign")
     set(joined_rc "31000 RCDATA \"${pack}/title.png\"\n")
+    string(APPEND joined_rc "31014 RCDATA \"${pack}/title.wav\"\n")
     foreach(n RANGE 1 13)
       list(APPEND islands "${pack}/world${n}.png")
       math(EXPR id "31000+${n}")
@@ -30,14 +31,14 @@ if(PVZ_MODERN)
   endif()
   add_custom_command(OUTPUT "${pack}/campaign.h" "${pack}/levels.tsv"
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/modern_levels.py" "${PVZ_OBB}" "${pack}"
-    DEPENDS modern_levels.py modern_art.py import_assets.py egypt.py "${PVZ_OBB}" VERBATIM)
-  add_custom_command(OUTPUT "${pack}/garden.ttf" "${pack}/art.pak" "${pack}/pvz2.ico" "${pack}/title.png" ${islands}
+    DEPENDS modern_levels.py modern_zone.py modern_zone_events.py modern_zone_land.py modern_lost.py modern_lost_plants.py modern_lost_foes.py modern_future_plants.py modern_future_foes.py modern_dark.py modern_dark_plants.py modern_dark_foes.py modern_neon.py modern_neon_plants.py modern_neon_foes.py modern_jurassic.py modern_jurassic_plants.py modern_jurassic_foes.py modern_beach.py modern_beach_plants.py modern_beach_foes.py modern_today_foes.py modern_today_plants.py modern_art.py modern_ice_plants.py modern_ice_foes.py import_assets.py egypt.py "${PVZ_OBB}" VERBATIM)
+  add_custom_command(OUTPUT "${pack}/garden.ttf" "${pack}/terror.ttf" "${pack}/art.pak" "${pack}/pvz2.ico" "${pack}/title.png" ${islands}
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/modern_art.py" "${PVZ_APK}" "${PVZ_OBB}" "${pack}" ${plate}
-    DEPENDS modern_art.py import_assets.py animation.py egypt.py "${PVZ_APK}" "${PVZ_OBB}" VERBATIM)
-  add_custom_command(OUTPUT "${pack}/audio.tsv"
+    DEPENDS modern_art.py modern_lost_plants.py modern_lost_foes.py modern_future_plants.py modern_future_foes.py modern_dark.py modern_dark_plants.py modern_dark_foes.py modern_neon.py modern_neon_plants.py modern_neon_foes.py modern_jurassic.py modern_jurassic_plants.py modern_jurassic_foes.py modern_beach.py modern_beach_plants.py modern_beach_foes.py modern_today_foes.py modern_today_plants.py modern_ice_plants.py modern_ice_foes.py import_assets.py animation.py egypt.py "${PVZ_APK}" "${PVZ_OBB}" VERBATIM)
+  add_custom_command(OUTPUT "${pack}/audio.tsv" "${pack}/title.wav"
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/modern_audio.py" "${PVZ_OBB}" "${pack}" "${VGMSTREAM_CLI}"
     DEPENDS modern_audio.py soundbank.py import_assets.py "${PVZ_OBB}" VERBATIM)
-  add_custom_target(import_modern DEPENDS "${pack}/campaign.h" "${pack}/garden.ttf" "${pack}/art.pak" "${pack}/audio.tsv" ${islands})
+  add_custom_target(import_modern DEPENDS "${pack}/campaign.h" "${pack}/garden.ttf" "${pack}/terror.ttf" "${pack}/art.pak" "${pack}/audio.tsv" ${islands})
   file(WRITE "${CMAKE_BINARY_DIR}/modern.rc" "1 ICON \"${pack}/pvz2.ico\"\n")
   if(PVZ_PORT_CACHE)
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/opening.rc" CONTENT "${joined_rc}")
@@ -59,6 +60,8 @@ if(PVZ_MODERN)
   set_target_properties(PvZ2-Windows PROPERTIES OUTPUT_NAME "pvz2-windows" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/Release")
   target_compile_definitions(PvZ2-Windows PRIVATE UNICODE _UNICODE)
   target_compile_options(PvZ2-Windows PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/bigobj>")
+  # MSVC materializes campaign initializers on the startup stack in debug builds.
+  target_link_options(PvZ2-Windows PRIVATE /STACK:67108864)
   target_include_directories(PvZ2-Windows PRIVATE "${pack}")
   target_link_libraries(PvZ2-Windows PRIVATE d2d1 dwrite xaudio2 windowscodecs ole32 shell32 winmm)
   return()

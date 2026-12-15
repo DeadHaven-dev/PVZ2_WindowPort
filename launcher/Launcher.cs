@@ -78,7 +78,7 @@ sealed class Launcher : Form {
         folder=Make(this,"Game folder",202,523,188,50);
         folder.Click+=delegate{Process.Start("explorer.exe",Q(Path.GetDirectoryName(Game)));};
         rebuild=Make(this,"Rebuild",402,523,164,50);
-        rebuild.Click+=async delegate{await Build();};
+        rebuild.Click+=async delegate{if(PlayInstalled)Play();else await Build();};
         action=Make(this,"Checking…",578,523,326,50,true);action.Enabled=false;
         action.Click+=async delegate{if(offers.ContainsKey(VersionId))await Build(true);else if(File.Exists(Game))Play();else await Build();};
         detail.Bounds=new Rectangle(36,201,868,203);detail.BackColor=PanelColor;Controls.Add(detail);
@@ -153,6 +153,7 @@ sealed class Launcher : Form {
     string GameRoot {get{string id=Active(VersionId);return id==null?Root:Path.Combine(Local,"versions",id);}}
     string Game {get{return Path.Combine(GameRoot,GamePath(VersionId));}}
     readonly Dictionary<string,string> offers=new Dictionary<string,string>();
+    bool PlayInstalled {get{return offers.ContainsKey(VersionId)&&File.Exists(Game)&&(!paths.All(File.Exists)||tools==null);}}
     string updateStatus="Checking for updates…";
     bool checking;
     static bool Ahead(string from,string to){
@@ -262,8 +263,9 @@ sealed class Launcher : Form {
         bool missing=tools!=null && tools.Missing.Count>0;
         state.Text=version+"    •    "+(pending&&!checking?"Update available":updateStatus);
         state.ForeColor=pending||updateStatus=="Check unavailable"?Gold:Mint;
-        rebuild.Enabled=ready&&!checking&&both&&tools!=null;
-        rebuild.Text="Rebuild";
+        bool fallback=PlayInstalled;
+        rebuild.Enabled=ready&&!checking&&(fallback||(both&&tools!=null));
+        rebuild.Text=fallback?"Play installed":"Rebuild";
         if(pending){
             action.Text="Update";
             action.Enabled=!checking&&tools!=null&&both;
@@ -319,9 +321,24 @@ sealed class Launcher : Form {
         if(m.StartsWith("Exporting the local soundtrack")){title="Preparing music for the Soundtrack menu";percent=96;}
         if(title!=null)Status(title,"You can minimize this window. The first build can take several minutes.",percent);
     }
+    // Revisions have their own build cache. Keep file choices in the launcher's
+    // .local directory, which the updater also reads when preparing a new revision.
+    static void CopyInputs(string from,string to,string name){
+        string dir=Path.Combine(to,".local"),target=Path.Combine(dir,name);
+        Directory.CreateDirectory(dir);
+        string tmp=Path.Combine(dir,Path.GetRandomFileName());
+        try{
+            File.Copy(Path.Combine(from,".local",name),tmp);
+            if(File.Exists(target))File.Replace(tmp,target,null);
+            else File.Move(tmp,target);
+        }finally{File.Delete(tmp);}
+    }
     async Task<int> Run(string arguments,bool updating){
+        string work=updating?Root:GameRoot,version=VersionId;
+        if(work!=Root&&version=="13.6.3"&&File.Exists(Path.Combine(Local,"paths.json")))
+            CopyInputs(Root,work,"paths.json");
         var config=new ProcessStartInfo(tools.Python,"-u -B "+(updating?"updater.py ":"build.py ")+arguments){
-            UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=updating?Root:GameRoot,
+            UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=work,
             RedirectStandardOutput=true,RedirectStandardError=true,
             StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8
         };
@@ -335,6 +352,8 @@ sealed class Launcher : Form {
             process.OutputDataReceived+=onLine;process.ErrorDataReceived+=onLine;
             process.Start();process.BeginOutputReadLine();process.BeginErrorReadLine();
             await Task.Run(()=>process.WaitForExit());
+            if(work!=Root&&process.ExitCode==0&&File.Exists(Path.Combine(work,GamePath(version))))
+                CopyInputs(work,Root,version=="13.6.3"?"source.json":"paths.json");
             return process.ExitCode;
         }
     }

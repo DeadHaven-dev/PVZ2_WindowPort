@@ -59,6 +59,8 @@ public:
 // A single small, versioned record. Replace it only after a successful write.
 class SaveFile {
     std::filesystem::path path;
+    struct LegacyRecords { adventure::Wallet wallet; adventure::PrizeBook receipts; adventure::ZoneBook zones; };
+    std::optional<LegacyRecords> legacy;
 public:
     explicit SaveFile(std::filesystem::path file={}) : path(std::move(file)) {}
     static std::filesystem::path defaultPath() {
@@ -68,6 +70,22 @@ public:
         return std::filesystem::path(local)/L"PvZ2WindowsTutorial"/L"profile.dat";
     }
     bool enabled() const {return !path.empty();}
+    bool pendingImport() const {return legacy.has_value();}
+    bool importStandalone(const std::filesystem::path& source,adventure::Progress& progress){
+        legacy.reset();
+        LegacyRecords records;
+        auto& bank=records.wallet;
+        adventure::Clears won;
+        bool skip=adventure::importClears(source,won,&records.receipts,&bank,&records.zones);
+        progress.wins.insert(won.begin(),won.end());
+        std::erase_if(records.receipts,[&](const auto& entry){return progress.pinatas.contains(entry.first);});
+        std::erase_if(records.zones,[&](const auto& entry){return progress.zones.contains(entry.first);});
+        std::error_code ec;
+        if(!records.receipts.empty() || !records.zones.empty() || (bank.introPaid&&!progress.introPaid) ||
+           ((bank.balance||bank.thirds||bank.seed)&&!std::filesystem::exists(path,ec)&&!ec))
+            legacy=std::move(records);
+        return skip;
+    }
     Profile read() const {
         std::ifstream f(path);
         std::string version;int day,music,effects;
@@ -108,13 +126,18 @@ public:
                 if(extra>>version>>world && version=="PVZ2-A1"){
                     result.adventure.lastWorld=std::clamp(world,1,adventure::worldCount);
                     for(std::string id;extra>>id;)result.adventure.wins.insert(id);
+                    while(std::getline(f,line)){
+                        if(line=="PVZ2-F1 1")result.adventure.introPaid=true;
+                        else if(line.starts_with("PVZ2-Z1 "))adventure::readZone(line,result.adventure.zones);
+                        else adventure::readPrize(line,result.adventure.wins,result.adventure.pinatas);
+                    }
                 }
             }
             return result;
         }
         return {};
     }
-    bool write(Profile& v,const Profile& previous) const {
+    bool write(Profile& v,const Profile& previous,int assistDelta=0,bool* awarded=nullptr,int zoneDelta=0) {
         HANDLE lock=CreateMutexW(nullptr,FALSE,L"Local\\PvZ2WindowsTutorialProfileWrite");
         if(!lock)return false;
         auto status=WaitForSingleObject(lock,250);
@@ -153,18 +176,69 @@ public:
         // Only one window can spend the last key. Preserve unrelated progress.
         if(merged.keys()<0){merged.gateMask=current.gateMask;merged.prizes&=merged.gateMask;}
         merged.adventure=current.adventure;
+        // The run and its credit or charge must commit together. A stale
+        // instance cannot cash out again or undo a later card selection.
+        const auto& zones=v.adventure.zones;
+        if(zoneDelta||zones!=previous.adventure.zones){
+            if(current.adventure.zones!=previous.adventure.zones||zones==previous.adventure.zones||
+               zoneDelta< -merged.coins||zoneDelta>100000000||
+               std::any_of(zones.begin(),zones.end(),[](const auto& p){return !adventure::validZone(p.first,p.second);})){
+                ReleaseMutex(lock);CloseHandle(lock);return false;
+            }
+            merged.adventure.zones=zones;
+            merged.coins=std::min(100000000,merged.coins+zoneDelta);
+        }
         if(v.adventure.lastWorld!=previous.adventure.lastWorld)
             merged.adventure.lastWorld=v.adventure.lastWorld;
         merged.adventure.wins.insert(v.adventure.wins.begin(),v.adventure.wins.end());
+        if(legacy){
+            // The standalone balance already includes its prizes. Check the slot
+            // under the writer lock so a second launcher cannot restore spent coins.
+            auto& bank=legacy->wallet;
+            std::error_code ec;
+            if(!std::filesystem::exists(path,ec)&&!ec){
+                merged.coins=std::min(100000000,merged.coins+bank.balance);
+                merged.lootTicks=std::min(100000000,merged.lootTicks+bank.thirds);
+                if(bank.seed)merged.rollSeed=bank.seed;
+            }
+            merged.adventure.introPaid|=bank.introPaid;
+            merged.adventure.zones.insert(legacy->zones.begin(),legacy->zones.end());
+            for(auto& [id,receipt]:legacy->receipts)
+                if(merged.adventure.wins.contains(id))merged.adventure.pinatas.emplace(id,receipt);
+        }
+        // A win, its packets and the coin credit share one atomic save.
+        if(awarded)*awarded=false;
+        for(auto& [id,p]:v.adventure.pinatas){
+            if(previous.adventure.pinatas.contains(id)||!merged.adventure.wins.contains(id))continue;
+            if(merged.adventure.pinatas.emplace(id,p).second){
+                merged.coins=std::min(100000000,merged.coins+p.coins);
+                if(awarded)*awarded=true;
+            }
+        }
+        // An Assist transaction always uses the latest durable balance and options.
+        // Keep the original two records readable by existing installations.
+        if(assistDelta){
+            if(!merged.assist||merged.coins+assistDelta<0||
+               (assistDelta>0&&(assistDelta!=adventure::introCoins||merged.adventure.introPaid||
+                                merged.adventure.wins.contains("egypt3")))){
+                ReleaseMutex(lock);CloseHandle(lock);return false;
+            }
+            if(assistDelta>0)merged.adventure.introPaid=true;
+            merged.coins=std::min(100000000,merged.coins+assistDelta);
+        }
         std::string extra="PVZ2-A1 "+std::to_string(merged.adventure.lastWorld);
         for(const auto& id:merged.adventure.wins)extra+=" "+id;
+        if(merged.adventure.introPaid)extra+="\nPVZ2-F1 1";
+        extra+=adventure::prizesText(merged.adventure.pinatas);
+        extra+=adventure::zonesText(merged.adventure.zones);
         bool ok=replaceSave(path,"PVZ2-T1 "+std::to_string(merged.cleared)+
             " "+std::to_string(int(merged.music))+" "+std::to_string(int(merged.effects))+" "+std::to_string(merged.coins)+
             " "+std::to_string(int(merged.choice))+" "+std::to_string(int(merged.mapUnlocked))+" "+std::to_string(merged.egyptCleared)+
             " "+std::to_string(merged.gateMask)+" "+std::to_string(merged.prizes)+" "+std::to_string(merged.sideStars)+" "+std::to_string(merged.bonusKeys)+" "+
             std::to_string(merged.lootTicks)+" "+std::to_string(merged.keyTicks)+" "+std::to_string(merged.rollSeed)+" "+std::to_string(merged.dayStarBits)+" "+std::to_string(int(merged.pirateUnlocked))+merged.run.save()+" "+std::to_string(int(merged.pirateCleared))+" "+std::to_string(merged.pirateKeys)+settings+"\n"+extra+"\n");
         ReleaseMutex(lock);CloseHandle(lock);
-        if(ok)v=merged;return ok;
+        if(ok){v=merged;legacy.reset();}
+        return ok;
     }
 };
 
@@ -288,7 +362,11 @@ class Sound {
     }
     static Prepared prepareBuffer(IDirectSound* dev,int id){
         auto mod=GetModuleHandleW(nullptr);
-        auto res=FindResourceW(mod,MAKEINTRESOURCEW(id==secondHuge?gameData::egyptHugeLoop:id),RT_RCDATA);
+        int resource=id==secondHuge?gameData::egyptHugeLoop:id;
+#ifdef PVZ_JOINED
+        if(id==gameData::titleTheme)resource=31014; // 13.6.3 StartupMusic from title.wav
+#endif
+        auto res=FindResourceW(mod,MAKEINTRESOURCEW(resource),RT_RCDATA);
         if(!res)return {};
         auto data=static_cast<const BYTE*>(LockResource(LoadResource(mod,res)));
         size_t length=SizeofResource(mod,res);
@@ -562,9 +640,14 @@ public:
         int mini=g.musicMode();
         Track choose=mini==1?Track{miniASelect,true,-1400}:mini==2?Track{miniBSelect,true}:Track{egyptSelectLoop,true};
         switch(g.scene){
+#ifdef PVZ_JOINED
+        // The tutorial intro uses the same recording. Keep its cursor on Play.
+        case Scene::intro:
+#else
+        case Scene::intro:return {openingTheme,false,-1050};
+#endif
         case Scene::title:case Scene::service:case Scene::settings:case Scene::players:
         case Scene::rename:case Scene::controls:case Scene::days:return {titleTheme,true,-1650};
-        case Scene::intro:return {openingTheme,false,-1050};
         case Scene::map:case Scene::universe:case Scene::worldPreview:return {mapMusic,true,-1250};
         case Scene::outro:return {tunnelMusic,false,-500};
         // Tutorial LoseGame selects 630004059. Its legacy resource symbol

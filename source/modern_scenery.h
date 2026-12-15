@@ -112,6 +112,7 @@ struct WorldScenery {
                 paint.drawPose(*track,time,x,y,1,0,1,false,(player.clips.size()==1&&!player.rest)||(mapMotions[p.motion].afterBoss&&track==player.clips.back()));
             }else{
                 auto& im=paint.tiles[player.tile];
+                if(!paint.visible(paint.screen,float(im.w),float(im.h),x-im.w*.5f,y))continue;
                 paint.rt->SetTransform(paint.screen);
                 paint.rt->DrawBitmap(paint.texture(player.tile),D2D1::RectF(x-im.w*.5f,y,x+im.w*.5f,y+im.h));
             }

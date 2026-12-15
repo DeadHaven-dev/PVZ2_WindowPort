@@ -1,0 +1,44 @@
+{
+    auto indexOf=[](string_view id){
+        return int(find_if(begin(stages),end(stages),[&](auto& s){return s.id==id;})-begin(stages));
+    };
+    for(auto& s:stages)expect(s.belt==(s.beltSpeed>0),"Inactive conveyor module");
+    for(auto& r:rematches)expect(r.level.beltSpeed==(r.arena==10?120:100),"Rematch speed");
+    playStage(indexOf("egypt4"));
+    for(int i=0;i<240&&g.deck.empty();++i)g.tick();
+    expect(g.deck.size()==1&&g.packetY(0)>650,"First packet must enter from the bottom");
+    auto first=g.packetY(0);
+    for(int i=0;i<60;++i)g.tick();
+    expect(abs(first-g.packetY(0)-100*rh/76)<.01,"Conveyor speed");
+    click(60,110);expect(g.selected==-1,"Empty slot grabbed traveling packet");
+    click(60,g.packetY(0)+30);expect(g.selected==0,"Moving packet selection");
+    g.escape();g.pauseGame();first=g.packetY(0);
+    for(int i=0;i<12;++i)g.tick();
+    expect(g.page==Page::Paused&&g.packetY(0)==first,"Belt advanced while paused");
+    g.pauseGame();
+    for(int i=0;i<220&&g.deck.size()<2;++i)g.tick();
+    expect(g.deck.size()==2&&g.packetY(1)>650,"Second packet delivery");
+    for(int i=0;i<63;++i)g.tick();
+    click(60,g.packetY(1)+30);expect(g.selected==1,"Second moving packet");
+    capture(g,"egypt4-conveyor");
+    g.keyDown('1');auto second=g.packetY(1);int k=g.deck.back();
+    lawn(cx(0),cy(2));
+    expect(g.deck.size()==1&&g.deck.front()==k&&g.packetY(0)==second,"Removing packet moved its neighbor");
+    g.tick();expect(g.packetY(0)<second&&g.packetY(0)>second-3,"Gap closes at belt speed");
+    playStage(indexOf("modern25"));expect(g.stage().beltSpeed==130,"Modern Day speed");
+    g.age=1;g.waveTimer=80;
+    for(int n=0;n<3600&&g.deck.size()<9;++n)g.tick();
+    for(int n=0;n<60;++n)g.tick();
+    expect(g.deck.size()==9&&g.packetY(8)+g.packetStep()<=g.beltBottom,"Full belt fit");
+    click(60,g.packetY(8)+40);expect(g.selected==8,"Ninth packet");
+    capture(g,"modern25-full-belt");
+    playStage(indexOf("dark20"));
+    expect(g.boostedPacket(39)&&!g.boostedPacket(20),"Magnet-shroom boost");
+    g.age=1;g.deliverPacket(39);
+    for(int i=0;i<60;++i)g.movePackets();
+    int leaves=g.food;g.choose(0);g.use(0,1);
+    auto magnet=g.at(0,1);
+    expect(magnet&&magnet->anim=="plantfood_on"&&g.food==leaves,"Free boosted packet");
+    playStage(5);expect(g.beltPositions.empty()&&!g.audio.conveyor,"Belt carried into normal battle");
+    log<<"Moving packets, mouse and hotkey selection, pause, full belt, rematch speeds and free Magnet-shroom boost passed.\n";
+}

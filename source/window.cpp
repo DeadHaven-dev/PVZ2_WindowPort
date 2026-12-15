@@ -100,6 +100,7 @@ struct View {
     Action service=Action::changes;
     bool failedSave=false,keyboard=false,down=false,drag=false,replaceName=false,welcome=false;
     std::wstring editName;
+    wchar_t nameLead=0;
     int focus=0,cursorTile=18;
     float mouseX=-100,mouseY=-100;
     std::optional<Action> pressed;
@@ -187,7 +188,7 @@ struct View {
     // Keep them distinct from the story days, which have different objectives.
     void importAdventure(const std::filesystem::path& local){
         auto& p=game.profile;
-        bool skipped=adventure::importClears(adventure::oldProgressFile(local,players.active),p.adventure.wins);
+        bool skipped=save.importStandalone(adventure::oldProgressFile(local,players.active),p.adventure);
         if(!game.canVisitEgypt()){
             int lessons=0;
             while(lessons<4 && p.adventure.wins.contains("tutorial"+std::to_string(lessons+1)))++lessons;
@@ -198,6 +199,50 @@ struct View {
                 if(skipped)p.choice=TutorialChoice::skip;
             }
         }
+        if(save.pendingImport())saveProfile();
+    }
+    adventure::Wallet wallet()const{
+        auto& p=game.profile;
+        return {p.coins,p.lootTicks,p.rollSeed,p.adventure.introPaid};
+    }
+    bool assistTransaction(int delta,adventure::Wallet& balance){
+        if(!delta||beforePractice||!game.profile.assist||!save.enabled())return false;
+        auto trial=game.profile;
+        if(!save.write(trial,saved,delta))return false;
+        saved=game.profile=std::move(trial);
+        failedSave=false;retrySaveAt={};
+        balance=wallet();return true;
+    }
+    bool saveZones(const adventure::ZoneBook& zones,int delta,adventure::Wallet& bank){
+        if(beforePractice||!save.enabled())return false;
+        auto trial=game.profile;
+        trial.adventure.zones=zones;
+        if(!save.write(trial,saved,0,nullptr,delta))return false;
+        saved=game.profile=std::move(trial);
+        failedSave=false;retrySaveAt={};
+        bank=wallet();return true;
+    }
+    adventure::Wallet updateWallet(int award,int thirds,unsigned seed){
+        auto& p=game.profile;
+        p.coins=std::min(100000000,p.coins+award);
+        p.lootTicks=std::min(100000000,p.lootTicks+thirds);
+        if(!p.rollSeed)p.rollSeed=seed;
+        // Reserve each interval under the existing profile lock. Batch credits
+        // until pause, result or map exit to keep disk writes off pickup frames.
+        if(!award)saveProfile();
+        return wallet();
+    }
+    bool grantPrize(const std::string& id,const adventure::PinataPrize& prize,adventure::Wallet& bank){
+        if(beforePractice||!save.enabled())return false;
+        auto trial=game.profile;
+        trial.adventure.wins.insert(id);
+        trial.adventure.pinatas.emplace(id,prize);
+        bool awarded=false;
+        if(!save.write(trial,saved,0,&awarded))return false;
+        saved=game.profile=std::move(trial);
+        failedSave=false;retrySaveAt={};
+        bank=wallet();
+        return awarded;
     }
     void recordBattle(const std::string& id){
         game.profile.adventure.wins.insert(id);
@@ -222,7 +267,7 @@ struct View {
     void saveProfile() {
         if(!save.enabled())return;
         auto& p=game.profile;
-        if(!beforePractice && p!=saved
+        if(!beforePractice && (p!=saved||save.pendingImport())
             && Clock::now()>=retrySaveAt) {
             failedSave=!save.write(p,saved);
             if(!failedSave)saved=p;else retrySaveAt=Clock::now()+std::chrono::seconds(3);
@@ -618,6 +663,7 @@ struct View {
             if(key==VK_PRIOR || key==VK_NEXT){act(key==VK_PRIOR?Action::previousPage:Action::nextPage);return;}
             if(key==VK_RIGHT || key==VK_LEFT){act(key==VK_RIGHT?Action::nextSong:Action::previousSong);return;}
         }
+        if(key>=VK_NUMPAD0 && key<=VK_NUMPAD9)key='0'+key-VK_NUMPAD0;
         if(game.scene==Scene::chooser && ((key>='0' && key<='9') || (key>=VK_F1 && key<=VK_F8))){
             int index=key>=VK_F1?10+int(key-VK_F1):key=='0'?9:int(key-'1');
             if(index<game.seedChoices())act(Action(int(Action::seed0)+index));
@@ -634,19 +680,19 @@ struct View {
             else if(game.powerDay() && key>='1' && key<='3')game.startPower(int(key-'1'));
             else if(key>='1' && key<'1'+game.packetCount)game.select(Kind(game.packetOrder[key-'1']),int(key-'1'));
             else if(key=='F' && game.speedAvailable())act(Action::speed);
-            else if(key=='S')game.select(Kind::shovel);
-            else if(key=='P' && game.hasFood())game.select(Kind::food);
+            else if(key=='Q')game.select(Kind::shovel);
+            else if((key=='E'||key=='P') && game.hasFood())game.select(Kind::food);
             else if(key=='C'){
                 auto leaf=std::find_if(game.leaves.begin(),game.leaves.end(),[](auto& l){return l.travel<0;});
                 if(leaf!=game.leaves.end() && game.food<game.foodCapacity())game.pickLeaf(leaf->x,leaf->y);
                 else if(game.coinWaiting)game.collect(game.coinX,game.coinY);
                 else if(auto it=std::find_if(game.treasure.begin(),game.treasure.end(),[](const auto& p){return p.travel<0;});it!=game.treasure.end())game.takeLoot(*it);
                 else for(auto d:game.suns)if(onScreen(d.x,d.y).Y>=0){collectAt(d.x,d.y);break;}
-            } else if(key==VK_RETURN)game.place(cursorTile);
-            else if(key==VK_RIGHT && cursorTile%9<8)++cursorTile;
-            else if(key==VK_LEFT && cursorTile%9>0)--cursorTile;
-            else if(key==VK_UP && game.active(cursorTile/9-1))cursorTile-=9;
-            else if(key==VK_DOWN && game.active(cursorTile/9+1))cursorTile+=9;
+            } else if(key==VK_RETURN||key=='X')game.place(cursorTile);
+            else if((key==VK_RIGHT||key=='D') && cursorTile%9<8)++cursorTile;
+            else if((key==VK_LEFT||key=='A') && cursorTile%9>0)--cursorTile;
+            else if((key==VK_UP||key=='W') && game.active(cursorTile/9-1))cursorTile-=9;
+            else if((key==VK_DOWN||key=='S') && game.active(cursorTile/9+1))cursorTile+=9;
             return;
         }
         auto list=buttons();if(list.empty())return;
@@ -659,7 +705,12 @@ struct View {
         }
     }
     void character(wchar_t c) {
+        auto lead=std::exchange(nameLead,wchar_t{});
         if(game.scene!=Scene::rename)return;
+        // WM_CHAR delivers supplementary characters as two UTF-16 units.
+        if(c>=0xd800 && c<=0xdbff){nameLead=c;return;}
+        bool pair=c>=0xdc00 && c<=0xdfff;
+        if(pair&&(!lead||(!replaceName&&editName.size()>14)))return;
         if(c==8){
             if(replaceName)editName.clear();
             else if(!editName.empty()){
@@ -669,6 +720,7 @@ struct View {
             replaceName=false;
         } else if(c>=32 && c!=127){
             if(replaceName)editName.clear();replaceName=false;
+            if(pair)editName.push_back(lead);
             if(editName.size()<16)editName.push_back(c);
         }
     }
@@ -2028,9 +2080,10 @@ struct View {
             break;}
         case Scene::controls:{
             shade(g);card(g,{220,158,584,452});title(g,L"Controls",{245,179,534,62},40);
-            const wchar_t* binds[][2]={{L"Mouse",L"Drag a packet or click packet, then tile"},{L"1 \u2013 6  /  S",L"Choose a seed packet or the shovel"},
-                {L"Arrows  /  Enter",L"Move across the lawn and plant"},{L"C  /  P",L"Collect a pickup or select Plant Food"},{L"Space  /  Esc",L"Pause or cancel a selection"}};
-            for(int i=0;i<5;++i){label(g,binds[i][0],{249,261.f+i*47,153,40},19,Color(255,255,226,143),true,StringAlignmentNear);
+            const wchar_t* binds[][2]={{L"1 - 9  /  Q",L"Select a packet or the shovel"},{L"WASD / Arrows",L"Move on the lawn. Enter or X to plant."},
+                {L"C / E",L"Collect a pickup or select Plant Food"},{L"F / Space",L"Change speed or pause"},{L"Esc",L"Cancel a selection or go back"},
+                {L"B / Enter",L"Offer and buy Plant Food with Assist"}};
+            for(int i=0;i<int(std::size(binds));++i){label(g,binds[i][0],{249,261.f+i*47,153,40},19,Color(255,255,226,143),true,StringAlignmentNear);
                 label(g,binds[i][1],{406,261.f+i*47,370,40},17,Color::White,false,StringAlignmentNear);}
             break;}
         case Scene::players:shade(g);card(g,{259,151,506,436});title(g,L"Choose player",{284,168,456,66},39);break;
@@ -2288,10 +2341,21 @@ static int runGame(HWND window,View& view) {
                         view.atlas.tab=world-1;
                         g.profile.adventure.lastWorld=world;
                         view.saveProfile();
+                    },
+                    g.profile.gardenUpgrades,view.wallet(),
+                    [&](int award,int thirds,unsigned seed){return view.updateWallet(award,thirds,seed);},
+                    g.profile.assist,[&](int delta,adventure::Wallet& bank){return view.assistTransaction(delta,bank);},
+                    [&](const std::string& day,const adventure::PinataPrize& p,adventure::Wallet& bank){return view.grantPrize(day,p,bank);},
+                    [&,expected=g.profile.adventure.zones](const adventure::ZoneBook& zones,int delta,adventure::Wallet& bank) mutable {
+                        // Intermediate wallet saves can refresh this window's profile while the active board is older.
+                        if(expected!=view.saved.adventure.zones||!view.saveZones(zones,delta,bank))return false;
+                        expected=zones;return true;
                     }
                 };
-                if(!adventure::visit(window,g.profile.adventure,std::move(host),
-                                     g.profile.music,g.profile.effects,destination,false))return 0;
+                bool running=adventure::visit(window,g.profile.adventure,std::move(host),
+                                              g.profile.music,g.profile.effects,destination,false);
+                view.saveProfile();
+                if(!running)return 0;
             }catch(const std::exception& e){
                 MessageBoxA(window,e.what(),"World map - Check your content folder",MB_ICONERROR);
             }
@@ -2455,6 +2519,36 @@ static void campaignChecks(HINSTANCE instance){
     // Use only isolated fixtures. No --test code reads or rewrites a live garden.
     auto scratch=std::filesystem::temp_directory_path()/("pvz2-atlas-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64()));
     auto original=adventure::oldProgressFile(scratch,0),second=adventure::oldProgressFile(scratch,1);
+    {
+        auto fresh=scratch/"fresh.dat";
+        expect(replaceSave(original,"skip-tutorial\negypt4\nPVZ2-W1 350 11 47 1\nPVZ2-P1 egypt4 5000 peashooter 3\n"),"Standalone wallet fixture");
+        view.players=PlayerSlots(fresh);view.save=SaveFile(fresh);view.loadProfile();
+        auto concurrent=view.save;
+        auto initial=game.profile,other=initial;
+        concurrent.importStandalone(original,other.adventure);
+        view.importAdventure(scratch);
+        expect(game.profile.coins==350&&game.profile.lootTicks==11&&game.profile.rollSeed==47&&
+               game.profile.adventure.introPaid&&game.profile.adventure.pinatas.at("egypt4").coins==5000,
+               "Import spent wallet without paying its receipt again");
+        game.profile.coins=0;view.saveProfile();
+        expect(concurrent.write(other,initial)&&!other.coins,"Stale migration restored spent coins");
+        expect(replaceSave(original,"egypt4\negypt5\nPVZ2-W1 9900 50 88 0\nPVZ2-P1 egypt4 4500 sunflower 7\nPVZ2-P1 egypt5 200 peashooter 2\n"),"Newer standalone fixture");
+        view.loadProfile();view.importAdventure(scratch);view.loadProfile();view.importAdventure(scratch);
+        auto& a=game.profile.adventure;
+        expect(!game.profile.coins&&game.profile.lootTicks==11&&game.profile.rollSeed==47&&a.introPaid&&
+               a.pinatas.size()==2&&a.pinatas.at("egypt4").coins==5000&&a.pinatas.at("egypt5").coins==200&&
+               !view.save.pendingImport(),"Reload changed joined wallet or replaced receipts");
+        std::filesystem::remove(fresh);
+        auto scene=game.scene;game.scene=Scene::rename;
+        view.editName.assign(15,L'a');view.replaceName=false;
+        view.character(0xd83c);view.character(0xdf31);
+        expect(view.editName.size()==15,"Split profile character at name limit");
+        view.character(8);view.character(0xd83c);view.character(0xdf31);
+        expect(view.editName.size()==16,"Complete profile character at name limit");
+        view.character(8);expect(view.editName.size()==14,"Profile backspace split character");
+        game.scene=scene;
+        log<<"Standalone wallet, historical receipts, stale migration and profile name limits passed.\n";
+    }
     expect(replaceSave(original,"tutorial1\ntutorial2\negypt3\npirate7\n"),"Legacy clear fixture");
     expect(replaceSave(second,"tutorial1\n"),"Second garden fixture");
     view.players=PlayerSlots(scratch/"profile.dat");
@@ -2468,7 +2562,9 @@ static void campaignChecks(HINSTANCE instance){
     std::vector<bool> playback;
     adventure::Host fixture{
         [&](const std::string& id){view.recordBattle(id);},
-        [&](bool playing){playback.push_back(playing);}
+        [&](bool playing){playback.push_back(playing);},
+        {},true,view.wallet(),
+        [&](int award,int thirds,unsigned seed){return view.updateWallet(award,thirds,seed);}
     };
     expect(adventure::visit(window,game.profile.adventure,fixture,false,false,3,true),"Win in temporary profile");
     expect(playback==std::vector<bool>{true,false,true},"Map audio should hold only during battle");
@@ -2478,15 +2574,46 @@ static void campaignChecks(HINSTANCE instance){
     view.loadProfile();
     expect(game.profile.adventure.lastWorld==3 && game.profile.adventure.wins.contains("cowboy1") &&
            game.profile.adventure.wins.contains("future1") && game.profile.adventure.wins.contains("pirate7") &&
-           game.profile.coins==73 && game.canVisitEgypt() && !game.profile.music && !game.profile.effects,"Reload merged profile");
+           game.profile.coins==123 && game.profile.lootTicks==12 && game.profile.rollSeed && game.canVisitEgypt() && !game.profile.music && !game.profile.effects,"Reload merged profile");
     game.goHome();click(Action::play);capture(L"campaign-worlds-saved.png");
     view.key(VK_ESCAPE);view.act(Action::slot2);view.importAdventure(scratch);view.saveProfile();
     expect(view.players.active==1 && game.profile.cleared==1 && !game.canVisitEgypt() &&
-           game.profile.adventure.wins.size()==1 && game.profile.adventure.lastWorld==1,"Isolated second garden");
+           game.profile.adventure.wins.size()==1 && game.profile.adventure.lastWorld==1 && !game.profile.coins && !game.profile.lootTicks,"Isolated second garden");
     view.act(Action::slot3);view.importAdventure(scratch);
     expect(!game.profile.cleared && !game.canVisitEgypt() && game.profile.adventure.wins.empty(),"Fresh third garden");
     view.act(Action::slot1);
-    expect(game.profile.adventure.wins.contains("cowboy1") && game.profile.coins==73,"Restore original garden");
+    expect(game.profile.adventure.wins.contains("cowboy1") && game.profile.coins==123 && game.profile.lootTicks==12,"Restore original garden");
+    auto balance=view.wallet();
+    expect(!view.assistTransaction(-100,balance),"Disabled Assist accepted debit");
+    game.profile.assist=true;view.saveProfile();
+    expect(!view.assistTransaction(adventure::introCoins,balance),"Gift paid after a migrated Day 3 clear");
+    view.act(Action::slot3);
+    game.profile.assist=true;view.saveProfile();
+    balance=view.wallet();
+    auto staleGift=game.profile;
+    expect(view.assistTransaction(adventure::introCoins,balance)&&balance.balance==4000&&balance.introPaid,"Intro coins");
+    expect(!view.save.write(staleGift,staleGift,adventure::introCoins),"Duplicated intro payout");
+    auto staleBuy=game.profile;
+    for(int i=0;i<4;++i)expect(view.assistTransaction(-1000,balance),"Assist purchase");
+    expect(!view.save.write(staleBuy,staleBuy,-1000)&&!view.assistTransaction(-800,balance),"Overdraw");
+    view.loadProfile();
+    expect(!game.profile.coins&&game.profile.adventure.introPaid,"Assist reload");
+    auto stalePrize=game.profile;
+    adventure::PinataPrize prize{5000,{{"peashooter",10},{"iceburg",10},{"cherry_bomb",5}}};
+    expect(view.grantPrize("egypt4",prize,balance)&&balance.balance==5000,"First pinata");
+    auto dup=stalePrize;
+    dup.adventure.wins.insert("egypt4");
+    dup.adventure.pinatas.emplace("egypt4",prize);
+    bool awarded=true;
+    expect(view.save.write(dup,stalePrize,0,&awarded)&&!awarded&&dup.coins==5000,"Stale prize");
+    view.loadProfile();
+    expect(game.profile.adventure.pinatas.at("egypt4")==prize&&game.profile.adventure.introPaid&&
+           !view.grantPrize("egypt4",prize,balance)&&balance.balance==5000,"Pinata reload");
+    log<<"Prize receipt, stale window, replay and profile reload passed.\n";
+    view.act(Action::slot1);
+    expect(game.profile.coins==123&&game.profile.adventure.pinatas.empty()&&!game.profile.adventure.introPaid&&game.profile.adventure.wins.contains("future1")&&
+           !SaveFile(view.players.slot(1)).read().adventure.introPaid,"Assist player isolation");
+    log<<"Assist off, one-time coin gift, purchases, stale windows, insufficient coins and profile isolation passed.\n";
     for(auto path:{original,second,view.players.slot(0),view.players.slot(1),view.players.slot(2),scratch/"profile.dat.players"})
         std::filesystem::remove(path);
     std::filesystem::remove(original.parent_path());std::filesystem::remove(scratch);
@@ -2529,7 +2656,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int show) {
         }
     } catch (const std::exception& e) {
 #ifdef PVZ_JOINED
-        if(testing)std::ofstream("native-check.txt",std::ios::app)<<"FAIL "<<e.what()<<"\n";
+        if(testing){result=1;std::ofstream("native-check.txt",std::ios::app)<<"FAIL "<<e.what()<<"\n";}
         else
 #endif
         MessageBoxA(nullptr,e.what(),"PvZ2 Windows",MB_OK|MB_ICONERROR);

@@ -1,5 +1,5 @@
-// Game methods. Defer duplicating beans until the plant update finishes.
-int newBeans=0;
+// Append duplicates after the plant update to keep references valid.
+int newBeans=0,newMines=0;
 void chiliBean(Plant& p){
     if(p.burst>0){
         p.burst-=dt;
@@ -14,23 +14,29 @@ void chiliBean(Plant& p){
         p.growth=variant<100?0:variant<130?1:2;p.time=0;
     }
 }
-void duplicateBeans(){
+void duplicatePlants(int k,int& pending){
     vector<Cell> free;
-    for(int r=0;r<5;++r)for(int c=0;c<9;++c)if(openTile(c,r,23))free.push_back({c,r});
+    for(int r=0;r<5;++r)for(int c=0;c<9;++c)if(openTile(c,r,k))free.push_back({c,r});
     shuffle(free.begin(),free.end(),rng);
+    if(k==3||k==71)stable_partition(free.begin(),free.end(),[](Cell v){return v.c>=minePreferred;});
     for(auto [c,r]:free){
-        if(!newBeans)break;
-        --newBeans;plant(c,r,23);
+        if(!pending)break;
+        --pending;plant(c,r,k);
+        if(k==3||k==71){
+            auto& mine=plants.back();mine.age=seeds[k].arm;mine.growth=1;
+            mine.anim=k==71?"plantfood2":"recover";mine.cool=0;
+        }
         effects.push_back({"soil/animation",cx(c),cy(r)+38});
     }
-    newBeans=0;
+    pending=0;
+    if(stage().plantLimit>=0&&plantCount()>stage().plantLimit)finish(false);
 }
 void eatChili(Plant& p,Enemy& eater){
     audio.play("Play_ChiliBean_Fart");
     p.hp=0;
     effects.push_back({"chiliGas/animation",eater.x,cy(eater.row)});
     for(auto& e:enemies)if(e.row==eater.row&&e.targetable()&&!e.airborne()&&
-        (e.x-eater.x)*(eater.reverse?-1:1)>0)e.gas=chiliStun;
+        (e.x-eater.x)*(eater.reverse?-1:1)>0){e.gas=chiliStun;e.stunAge=0;e.chiliGas=true;}
     hurt(eater,eater.hp+eater.armor);
 }
 
@@ -42,19 +48,41 @@ void podVolley(Plant& p){
         q.boost=food;shots.push_back(q);
         if(food)audio.play("Play_PeaPod_Fire_PF");else fx("shoot",2);
     };
-    auto track=lookup(p.key());
+    auto muzzle=[&](double u,double v,bool food){
+        launch(cx(p.c)+s.art.dx(u),cy(p.r)+plantBase+s.art.dy(v),food);
+    };
     if(p.burst>0){
         double start=duration("peapod/plantfood_on");
         for(double t:podFoodTimes)if(due(start+t))
-            launch(cx(p.c)+(257-track->pivotX)*track->scale,cy(p.r)+40+(159-track->pivotY)*track->scale,true);
-        if(due(start+track->duration()))audio.play("Play_PeaPod_Descend_PF");
+            muzzle(257,159,true);
+        if(due(start+duration(p.key())))audio.play("Play_PeaPod_Descend_PF");
     }else{
         // threepeater_spit anchors on the five use_action frames of the Pea Pod PAM.
         constexpr int mouths[][2]={{221,219},{191,203},{258,207},{226,181},{223,145}};
         for(int i=0;i<=p.growth;++i)if(due(podTimes[p.growth][i]))
-            launch(cx(p.c)+(mouths[i][0]-track->pivotX)*track->scale,
-                   cy(p.r)+40+(mouths[i][1]-track->pivotY)*track->scale,false);
+            muzzle(mouths[i][0],mouths[i][1],false);
     }
+}
+
+// Spikeweed PlantProperties in the 13.6.3 bundle. Ground spikes pulse across the lane,
+// while the saw at the plant deals continuous damage to enemies pulled onto it.
+void spikeweedFood(Plant& p){
+    p.burst=4.;
+    audio.play("Play_SpikeWeed_PF");
+    for(int c=0;c<9;++c)
+        effects.push_back({"spikeFood/action",cx(c),cy(p.r)-5*rh/76,0,0,0,p.burst});
+}
+void spikeweedPull(Plant& p){
+    constexpr double cooldown=.25,spikeDamage=20,sawDPS=100,step=4*cw*dt;
+    bool pulse=p.interval<=-1.e-8;
+    if(pulse)p.interval+=cooldown;
+    double x=cx(p.c);
+    for(auto& e:enemies)if(e.row==p.r&&e.targetable()&&!e.airborne()&&e.x<=1290){
+        if(!e.cube)e.x+=clamp(x-e.x,-step,step);
+        double damage=(pulse?spikeDamage:0)+(abs(x-e.x)<cw*.5?sawDPS*dt:0);
+        if(damage>0)hurt(e,damage);
+    }
+    if(pulse&&boss.inLane(p.r))hitBoss(spikeDamage,true);
 }
 
 struct Chain {
@@ -83,10 +111,19 @@ void lightning(){
     };
     auto strike=[&](double x,double y,Target t,bool cloud){
         double tx=t.x,ty=cy(t.row)-20;
-        effects.push_back({cloud?"cloudBolt/animation":"reedBolt/animation",(tx+x)/2,(ty+y)/2,0,tx-x,ty-y});
-        effects.push_back({"reedHit/idle",tx,ty});
+        // Vary the flash without consuming the wave/spawn random stream.
+        unsigned flash=unsigned(t.number)+unsigned(age*10);
+        static constexpr const char* hits[]={"reedHit/idle","reedHit/idle2","reedHit/idle3","reedHit/idle4"};
+        if(cloud&&abs(tx-x)<1)effects.push_back({flash%2?"cloudStrike/attack":"cloudStrike/attack2",tx,ty});
+        else{
+            static constexpr const char* bolts[]={"reedDefault/animation","reedBolt/animation2","reedBolt/animation3",
+                                                 "reedBolt/animation","reedDefault/animation2","reedDefault/animation3"};
+            static constexpr const char* arcs[]={"cloudBolt/animation","cloudBolt/animation2","cloudBolt/animation3"};
+            effects.push_back({cloud?arcs[flash%3]:bolts[flash%6],(tx+x)/2,(ty+y)/2,0,tx-x,ty-y,reedDecay});
+        }
+        effects.push_back({hits[flash%4],tx,ty});
         double damage=cloud?cloudDamage:seeds[25].damage;
-        if(t.enemy)hurt(*t.enemy,damage);else hitBoss(damage);
+        if(t.enemy)hurt(*t.enemy,damage,DeathFx::Shock);else hitBoss(damage);
     };
     erase_if(chains,[&](Chain& a){
         a.wait-=dt;if(a.count&&a.wait>1e-7)return false;
@@ -113,6 +150,7 @@ void lightning(){
         if(dist>step){c.x+=dx*step/dist;c.y+=dy*step/dist;}
         else if(c.wait<=1.e-7){
             strike(c.x,c.y,target,true);c.wait=cloudCooldown;
+            c.x=target.x;c.y=cy(target.row)-105;
             audio.play("Play_LightningReed_Electrocute_PF");
         }
         return false;

@@ -10,6 +10,154 @@
     // Newest first. Each update has its own page in the hammer menu.
     static constexpr Update updates[]={
 #if defined(PVZ_JOINED) || defined(PVZ_MODERN)
+        {L"Dec 14, 2026  \u00b7  Victory on the lawn",{{
+            L"Pick up your prize",L"Click the reward where it lands. Watch it zoom in as your unused mowers turn into coins, then see what you earned."},{
+            L"Catch a bouncing leaf",L"Plant Food drops match a regular sun in size. Catch them mid-bounce or wait for them to land. Plants, zombies and effects use sharper art."},{
+            L"Endless Zones",L"Unlock each world's challenge on the Adventure map. Choose a card, build your team and carry unused mowers and Plant Food into the next round."}}},
+        {L"Dec 14, 2026  \u00b7  Follow the sun",{{
+            L"Beat the staff",L"Ra turns sun red and tugs it toward his staff. Grab it on the way or defeat him to get it back. Listen for the wand and the crack of Pharaoh armor."},{
+            L"On the lawn",L"Street zombies match their size in battle. Plant Food glows move with plants. Grave Buster chews through dirt, and Pharaoh stays visible as the shell breaks."},{
+            L"Boss battles",L"Watch the Zombots take damage in stages. Pirate cannon blasts and giant eye lasers follow their targets. Bosses resist power attacks and bite back against allies."}}},
+        {L"Dec 14, 2026  \u00b7  Keys and saves",{{
+            L"Adventure rewards",L"Zomboss hands over the key to your next world. Pirate Seas, Wild West and Frostbite Caves now show their Danger Room keys on the right days."},{
+            L"Taking your progress along",L"Moving a standalone profile brings along earned coins and rewards. You can reopen it without collecting the same prizes twice."},{
+            L"Keep playing",L"If an update needs files you moved, the launcher lets you play your installed game. A successful rebuild remembers the new locations."}}},
+        {L"Dec 14, 2026  \u00b7  Carts and riders",{{
+            L"All aboard",L"Get a seed packet every round in the Wild West corral. Clear the zombies, then plant on an empty minecart to start the next wave."},{
+            L"Bug landing",L"A bug drops its armored rider when it falls. A big blast takes out both. Powered Bonk Choy punches now reach the top of the Lost City airship."},{
+            L"Across worlds",L"Dodos jump later. Ice tiles catch zombies at their edges. Mowers hit frozen and stunned zombies. Modern Day 4, 7 and 9 bring back pop, rap and punk moves."}}},
+        {L"Dec 14, 2026  \u00b7  On the conveyor",{{
+            L"Catch a packet",L"Pick cards as they ride up the belt. The others slide into the gap when you plant. Watch for a free boosted Magnet-shroom on Dark Ages Day 20."},{
+            L"Feel the heat",L"Snapdragon warms nearby plants. Its flames spread across the lawn, and you can hear the wingbeat and blast when you use Plant Food."},{
+            L"Stop an ambush",L"Break a grave during the warning to keep zombies from rising there. Some graves in the Dark Ages give you very little time."}}},
+        {L"Dec 14, 2026  \u00b7  Crack a pi\u00f1ata",{{
+            L"Open your prize",L"Break open world pi\u00f1atas for coins and seed packets. Replay a day you cleared before this update to collect its missing prize once."},{
+            L"See your collection",L"Select Seed packets on the day map to check each plant's total. Adventure plants keep their original stats."},{
+            L"On the lawn",L"Iceberg Lettuce freezes one zombie or the board with Plant Food. Bonk Choy lands punches on contact. Sound choices no longer affect spawns."}}},
+        {L"Dec 14, 2026  \u00b7  Storm riders",{{
+            L"Watch the horizon",L"Sandstorms and snowstorms sweep in over seven seconds. Listen for the warning and watch the gusts ease to a stop."},{
+            L"Catch them on the way in",L"Peashooters can fire at zombies still riding a storm once they reach the lawn."},{
+            L"Feed your peas",L"Powered peas fan out at different speeds. Repeater and Split Pea wind up and fire their giant pea with a cannon blast."}}},
+        {L"Dec 14, 2026  \u00b7  Match bonuses",{{
+            L"Collect the sun",L"Match three for one sun, four for two, or five for five. Chains drop extra sun. Check the seed bank for clearer upgrade prices."},{
+            L"Power up a plant",L"Swap a plant into a line of four or more to trigger Plant Food. Crossing two lines powers the plant where they meet."},{
+            L"Watch the pack",L"Each zombie rolls its own walking speed. The parts of a camel keep the same pace so the formation stays together."}}},
+        {L"Dec 14, 2026  \u00b7  Beghouled",{{
+            L"Mind the gaps",L"Eaten plants leave craters. Plants can fall past a hole, but you cannot swap a plant into one."},{
+            L"Spend sun on upgrades",L"Each puzzle offers its own plant upgrades. Days 13 and 22 now leave Pepper-pult out of the seed bank."},{
+            L"Try the power tray",L"Turn on Assist to spend coins on Shuffle, Shovel or Zap. Power Shovel can fill a crater or remove a plant."}}},
+        {L"Dec 14, 2026  \u00b7  First shots",{{
+            L"Stagger the volley",L"Plant two Peashooters side by side and watch each one take its own time to wind up."},{
+            L"Watch the lane",L"Shooters look for targets at regular intervals, even on a quiet lawn. Electric Blueberry checks again after a second if it misses."},{
+            L"After Plant Food",L"Once the burst ends, your shooters take a fresh windup before their next attack."}}},
+        {L"Dec 14, 2026  \u00b7  Over the wall",{{
+            L"Lead the target",L"Cabbages, kernels and melons aim ahead of walking zombies. Watch the shots fall past a zombie that changes course."},{
+            L"Make it rain",L"Plant Food sends butter and cabbages toward zombies and graves. Melon-pult and Winter Melon split their targets across four throws."},{
+            L"Crack a tombstone",L"Standard tombstones take 700 damage to break. Chips appear as you wear them down, and you can hear them crumble."}}},
+        {L"Dec 14, 2026  \u00b7  Watch them fly",{{
+            L"Follow the shot",L"Watch kernels and butter spin in the air. Cabbages and melons keep their full size as they sail over the lawn."},{
+            L"Listen for the landing",L"Kernel-pult and Cabbage-pult have their own impact sounds. A volley of peas makes a series of splats without stacking every sound at once."},{
+            L"Aim both ways",L"Split Pea fires its giant pea from the rear mouth. Winter Melon's powered shots burst at the zombies' feet."}}},
+        {L"Dec 14, 2026  \u00b7  Here comes the sun",{{
+            L"Watch the sky",L"Falling suns follow each day's schedule. Sunflowers take a little longer to get going on some lawns."},{
+            L"Catch a sun",L"Suns rise from the plant that made them and drift back down. A large sun gives 75. A young Sun-shroom gives 25."},{
+            L"Feed your garden",L"Twin Sunflower releases two pairs and a final sun. A young Sun-shroom grows to full size before its big burst."}}},
+        {L"Dec 14, 2026  \u00b7  Finding their feet",{{
+            L"Line up your garden",L"Plants keep their natural size as they grow and attack. The placement preview shows where each plant will sit."},{
+            L"Follow the action",L"Pea Pod fires from each head. Watch the Fisherman's line follow his rod and the pirate parrot lift a plant."},{
+            L"Look underfoot",L"Zombies stand on their own shadows. A chicken casts a tiny one and the bull casts a wide one as it charges."}}},
+        {L"Dec 14, 2026  \u00b7  Teeth and peas",{{
+            L"Take aim",L"Shots meet the edges of each zombie. A wide camel panel and a small Imp now catch peas in different places."},{
+            L"Watch the first bite",L"Zombies have to reach a plant before they eat. Health drains steadily while they chew and stops when you freeze them."},{
+            L"Listen on the lawn",L"Plant bites and zombie scuffles have different sounds. Listen for the camel panels crunching through your defenses."}}},
+        {L"Dec 14, 2026  \u00b7  A little help",{{
+            L"Choose Assist in Settings",L"Keep Adventure free of purchases or turn on Assist to spend coins on powers. The Ancient Egypt Day 2 trial stays free."},{
+            L"Learn with Dave and Penny",L"With Assist on, try a free leaf on Egypt Day 3 and see the power tray on Day 5. After Day 3, click the plus or press B to buy Plant Food."},{
+            L"Light up Frostbite Caves",L"Drag Power Flame over frozen plants to thaw them. Zombies take damage as they cross the burning tiles."}}},
+        {L"Dec 14, 2026  \u00b7  Coins on the lawn",{{
+            L"Listen for the clink",L"Zombies can drop silver and gold coins in Adventure. Click a coin or press C to collect it before it fades."},{
+            L"Save your mowers",L"Each mower still in place when you win earns 10 coins. Any loose coins on the lawn go straight into your bank."},{
+            L"Check your balance",L"Your coin total travels with you across all eleven worlds. Each player keeps a separate bank."}}},
+        {L"Dec 14, 2026  \u00b7  Here they come!",{{
+            L"Watch the wave meter",L"The meter moves as you hurt zombies. Flags rise when the horde arrives. A lone bucket no longer holds up the next wave."},{
+            L"Listen for the siren",L"Hear the crowd answer the first warning. Watch for storm and ambush messages, then listen for the siren as a huge wave arrives."},{
+            L"Make every second count",L"Clearing a wave quickly can bring the next flag sooner. In Far Future, wandering Disco-trons stick to the middle lanes."}}},
+        {L"Dec 14, 2026  \u00b7  Scout the street",{{
+            L"See who's coming",L"The camera sweeps over the street. Watch for the camel signs and the Pharaoh's coffin, and listen for each world's crowd."},{
+            L"Take a closer look",L"Use the eye button or Tab to hide your seed tray. Take another look at the crowd, then return with your picks intact."},{
+            L"Ready, Set, Plant!",L"Click or press Enter to skip the sweep. Your lawn and the first wave wait while you pick your team."}}},
+        {L"Dec 14, 2026  \u00b7  Hands-on lessons",{{
+            L"One gull, one cannon",L"Try a practice shot on Pirate Seas Day 12. The score starts with five fresh cannons after you hit the gull."},{
+            L"Rails and Power Tiles",L"Drag a mine cart in Wild West. In Far Future, try linked Peashooters on Day 1 and spend sun to fire Magnifying Grass on Day 17."},{
+            L"Aim a Banana Launcher",L"Practice on Big Wave Beach Day 23. Click twice or drag to a target. Plant Food now sends four strikes half a second apart."}}},
+        {L"Dec 14, 2026  \u00b7  Adventure stories",{{
+            L"Catch up with the crew",L"Dave and Penny explain new challenges as you travel. Watch for messages from Dr. Zomboss before and after battles."},{
+            L"Take your time",L"The lawn waits while you read. Click or press Enter for the next line, or choose Skip. Trying again skips the introduction."},{
+            L"Back to the map",L"After a boss fight, return to the map or head to the next world. Replays skip the first victory scene."}}},
+        {L"Dec 14, 2026  \u00b7  Free powers in Egypt",{{
+            L"Meet Penny and Crazy Dave",L"Catch up with Penny and Dave on Ancient Egypt Days 1 and 2. Click or press Enter to continue their conversation."},{
+            L"Snowballs and lightning",L"Try all three powers for free on Day 2. Hold the mouse button and aim at a zombie to throw snowballs or zap it."},{
+            L"Send mummies flying",L"Swipe across a mummy to toss it into the air. Swipe right over it again before it lands to fling it off the lawn."}}},
+        {L"Dec 14, 2026  \u00b7  Plant Food and zombie lanes",{{
+            L"Feed your Peashooter",L"Try Plant Food before choosing seeds on Egypt Day 1. Drag a leaf onto the Peashooter, then collect the glowing mummy's leaf."},{
+            L"Watch the lanes",L"Random waves spread across the lawn. On pirate decks, watch the gaps for Seagulls and Swashbucklers."},{
+            L"Choose your challenge",L"Turn off Garden upgrades to play without bonus sun, shovel refunds or the extra leaf slot. Clear Jurassic Marsh Day 4 to earn Primal Wall-nut."}}},
+        {L"Dec 14, 2026  \u00b7  Pirate Seas Day 12",{{
+            L"Coconut Cannon challenge",L"Five cannons are ready on deck. Click one or use keys 1 to 5 to fire down its row."},{
+            L"Line up a combo",L"Watch the gulls turn and cross paths. Hit three or more with one shot for a score multiplier."},{
+            L"Aim for 3,000",L"Reach the target across twelve waves. Letting one gull get away won't cost you the level."}}},
+        {L"Dec 14, 2026  \u00b7  Starting lawns and waves",{{
+            L"Choose your plants",L"Egypt Day 1 starts clear of Wall-nuts. Pick your own team on Day 7. Borrowed plants stay with their level."},{
+            L"Check the objectives",L"Guard the Sunflowers on Egypt Days 15 and 20. Watch the planting limits and Pirate Seas goals as you play."},{
+            L"Incoming waves",L"Zombies spread out as they enter. Swashbucklers arrive in groups, and the next wave responds to damage dealt to the current one."}}},
+        {L"Dec 14, 2026  \u00b7  Adventure battles",{{
+            L"Watch the lawn",L"Conveyor battles start faster. A warning gives you five seconds to prepare for a huge wave."},{
+            L"Plant timing",L"Seed packets recharge on time. Kernel-pult butter lasts eight seconds, and Twin Sunflower releases its suns in sequence."},{
+            L"Zombies and bosses",L"Gargantuars throw Imps in Egypt and Pirate Seas. Interrupt the Dark Dragon with Plant Food before it launches a firebomb."}}},
+        {L"Dec 14, 2026  \u00b7  Plant Food and upgrades",{{
+            L"Three slots to start",L"Clear Ancient Egypt Day 17 to earn your fourth Plant Food slot. The bank only shows slots you own."},{
+            L"Watch for green zombies",L"Carriers glow green and spark. Dropped leaves last longer and fly into the bank when collected."},{
+            L"Powered attacks",L"Bloomerang fires in four directions, Repeater finishes with a giant pea and Bonk Choy lands repeated punches."}}},
+        {L"Dec 13, 2026  \u00b7  Adventure sound and motion",{{
+            L"More voices on the lawn",L"Zombie calls and impacts now vary between takes. Spikeweed gets its Plant Food sound."},{
+            L"Plant Food",L"Spikeweed drags zombies onto its saw. Look for new lightning, plasma and Pepper-pult effects."},{
+            L"Zomboss",L"Pirate missiles, the Sharktronic Sub's turbine and the Neon Mixtape Tour transformations now use their own effects."}}},
+        {L"Dec 13, 2026  \u00b7  Adventure effects",{{
+            L"Zomboss rematches",L"Rotobaga can float through changing tides. Plant Food attacks now interrupt more boss actions on the right hit."},{
+            L"Across all eleven worlds",L"Look for new mower impacts, shovel debris, electrical shocks and scorch marks. Projectiles animate from the moment they launch."},{
+            L"Adventure soundtrack",L"Seed selection now follows the world. Ancient Egypt has its own wave music, and more sound effects play during battles."}}},
+        {L"Dec 13, 2026  \u00b7  Modern Day",{{
+            L"Back on the lawn",L"Face zombies from eight eras through time rifts. Earn Moonflower, Nightshade, Shadow-shroom, Dusk Lobber and Grimrose."},{
+            L"Beghouled",L"Swap neighboring plants on Days 8, 13, 22 and 27. Chain matches to earn sun and upgrade the board."},{
+            L"Days 32 to 34",L"Take on three Zomboss rematches drawn from ten earlier worlds. Each fight has its own conveyor and phase changes."}}},
+        {L"Dec 13, 2026  \u00b7  Big Wave Beach",{{
+            L"Days 1 to 31",L"Watch the tide line, rescue plants with Lily Pads and roll bulbs down the beach on Days 8 and 24."},{
+            L"Plant rewards",L"Clear Days 1, 6, 11, 19 and 27 to earn Lily Pad, Tangle Kelp, Bowling Bulb, Guacodile and Banana Launcher."},{
+            L"Day 32",L"Feed Tangle Kelp to the Sharktronic Sub's fan or interrupt it with Plant Food. Win the trophy to open Modern Day."}}},
+        {L"Dec 13, 2026  \u00b7  Jurassic Marsh",{{
+            L"Days 1 to 31",L"Watch the right side of the lawn for five kinds of dinosaur. Use Perfume-shroom to turn them against the zombies."},{
+            L"Primal plants",L"Win Days 1, 4, 17 and 23 for the four Primal plants. Day 8 unlocks Perfume-shroom. Challenge loans stay on their own lawn."},{
+            L"Day 32",L"Dodge rockets and interrupt the Mechasaur's laser with Plant Food. Win the trophy to open Big Wave Beach."}}},
+        {L"Dec 13, 2026  \u00b7  Neon Mixtape Tour",{{
+            L"Days 1 to 31",L"Listen for the change of song. Punk speeds up the crowd, pop slows it down and an 8-bit jam wakes up the arcade cabinets."},{
+            L"Six new plants",L"Earn Phat Beet, Celery Stalker, Thyme Warp, Garlic, Spore-shroom and Intensive Carrot as you clear the tour."},{
+            L"Day 32",L"Break the speakers and face Zomboss through five songs. Win the trophy to open Jurassic Marsh."}}},
+        {L"Dec 13, 2026  \u00b7  Dark Ages",{{
+            L"Nights 1 to 19",L"Break glowing graves for sun and Plant Food. Watch for potions, shielded knights, spinning Jesters and the Wizard's sheep."},{
+            L"Night garden",L"Grow Sun-shrooms, refresh Puff-shrooms with Plant Food and use Magnet-shrooms to strip metal armor."},{
+            L"Night 20",L"Take on the Dark Dragon. Interrupt its fire breath with Plant Food and win the trophy to open Neon Mixtape Tour."}}},
+        {L"Dec 13, 2026  \u00b7  Far Future",{{
+            L"Days 2 to 25",L"Chain Plant Food across matching tiles, detonate falling sun and face the Tomorrow-tron. Win Day 20 to launch mowers by hand."},{
+            L"Earn your garden",L"Win the marked days to unlock plants. Challenge loans stay on that lawn. The menu now plays the 13.6.3 opening music."},{
+            L"Keyboard controls",L"Choose with arrows and Space. Press Enter to start. On the lawn, use 1-9 for seeds, Q for the shovel, E for Plant Food and F for speed."}}},
+        {L"Dec 13, 2026  \u00b7  Lost City",{{
+            L"Days 1 to 31",L"Plant on Gold Tiles for extra sun. Watch for parachuting pilots, Imp Porters and their tents."},{
+            L"Five new plants",L"Unlock Red Stinger, A.K.E.E., Endurian, Stallia and Gold Leaf as you explore the ruins."},{
+            L"Day 32",L"Use the boulder traps against the Aerostatic Gondola's reinforcements. Win the trophy to open Far Future."}}},
+        {L"Dec 13, 2026  \u00b7  Frostbite Caves",{{
+            L"Days 1 to 29",L"Follow the ice slides, fend off weasels and keep your defenses warm. Watch for Hunters and Dodo Riders."},{
+            L"New plants",L"Melt ice with Hot Potato, warm nearby plants with Pepper-pult and cover diagonal lanes with Rotobaga."},{
+            L"Day 30",L"Break the Tuskmaster's ice armor and hit Zomboss while he's exposed. Win the trophy to open Lost City."}}},
         {L"Dec 13, 2026  \u00b7  Wild West Days 8 to 25",{{
             L"Showdown on the rails",L"Stack Pea Pods on moving carts. Watch for Gargantuars, charging bulls and Chicken Wranglers."},{
             L"New upgrades",L"Day 11 adds another 25% shovel refund. Repair damaged nuts after Day 15 and refresh seeds with Plant Food after Day 20."},{
@@ -24,7 +172,7 @@
             L"Pirate Seas",L"Face Imp Cannons from Day 10. Bounce pirates with Spring Bean and click Coconut Cannon to fire."}}},
         {L"Dec 13, 2026  \u00b7  Ancient Egypt",{{
             L"Last Stand",L"Plan your defenses on Days 18 and 24. The shovel refunds all sun until you start the onslaught."},{
-            L"Day 21",L"Try Twin Sunflower and Melon-pult. Your first win adds 25 starting sun to regular Adventure battles."},{
+            L"Day 21",L"Your first win adds 25 starting sun to regular Adventure battles."},{
             L"Sandstorms",L"Watch for mummies riding in on sandstorms. Tombstones now vary within each day's marked columns."}}},
         {L"Dec 13, 2026  \u00b7  Lawn and rewards",{{
             L"On the lawn",L"Hits now land at first contact. Ground traps ignore flying zombies, and bites keep a steady rhythm."},{
