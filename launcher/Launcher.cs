@@ -117,8 +117,7 @@ sealed class Launcher : Form {
         };
         RefreshHome();
     }
-    // One request at startup, then only the player's Check button. The remote
-    // tip is pinned so a later push cannot change the selected download.
+    // Pin the release tag and asset before asking the player to update.
     const string Api="https://api.github.com/repos/DeadHaven-dev/PVZ2_WindowPort/";
     static string ReadGithub(string endpoint,string accept){
         var web=(HttpWebRequest)WebRequest.Create(Api+endpoint);
@@ -154,7 +153,7 @@ sealed class Launcher : Form {
     string VersionId {get{return IsModern()?"13.6.3":"1.6.2";}}
     string GameRoot {get{string id=Active(VersionId);return id==null?Root:Path.Combine(Local,"versions",id);}}
     string Game {get{return Path.Combine(GameRoot,GamePath(VersionId));}}
-    readonly Dictionary<string,string> offers=new Dictionary<string,string>();
+    readonly Dictionary<string,Release> offers=new Dictionary<string,Release>();
     bool PlayInstalled {get{return offers.ContainsKey(VersionId)&&File.Exists(Game)&&(!paths.All(File.Exists)||tools==null);}}
     string updateStatus="Checking for updates…";
     bool checking;
@@ -164,8 +163,38 @@ sealed class Launcher : Form {
         var json=ReadGithub("compare/"+from+"..."+to+"?per_page=1","application/vnd.github+json");
         var data=new JavaScriptSerializer{MaxJsonLength=16777216}.Deserialize<Dictionary<string,object>>(json);
         var status=(string)data["status"];
-        if(status=="diverged")throw new IOException("Local and main histories have diverged.");
+        if(status=="diverged")throw new IOException("Local and release histories have diverged.");
         return status=="ahead";
+    }
+    internal sealed class Asset {
+        public long id {get;set;}
+        public string name {get;set;}
+        public string digest {get;set;}
+        public long size {get;set;}
+    }
+    internal sealed class Release {
+        public long id {get;set;}
+        public string tag_name {get;set;}
+        public string name {get;set;}
+        public Asset[] assets {get;set;}
+        public string sha;
+        public Asset zip;
+        public string Label {get{return String.IsNullOrWhiteSpace(name)?tag_name:name;}}
+        public string Key {get{return id+"-"+(zip==null?"0-none":zip.id+"-"+zip.digest.Substring(7));}}
+    }
+    static Release Latest(){
+        var release=new JavaScriptSerializer().Deserialize<Release>(ReadGithub("releases/latest","application/vnd.github+json"));
+        if(release.id<=0||String.IsNullOrEmpty(release.tag_name))throw new IOException("Invalid GitHub release");
+        release.sha=ReadGithub("commits/tags/"+Uri.EscapeDataString(release.tag_name),"application/vnd.github.sha");
+        if(!Regex.IsMatch(release.sha,@"\A[0-9a-f]{40}\z"))throw new IOException("Invalid release revision");
+        foreach(string filename in new[]{"pvz2-windows-source.zip","pvz2-windows-launcher.zip","PVZ2Launcher.zip"}){
+            release.zip=release.assets.FirstOrDefault(a=>String.Equals(a.name,filename,StringComparison.OrdinalIgnoreCase));
+            if(release.zip!=null)break;
+        }
+        var zip=release.zip;
+        if(zip!=null&&(zip.id<=0||zip.size<=0||zip.size>2147483648L||!Regex.IsMatch(zip.digest??"",@"\Asha256:[0-9a-f]{64}\z")))
+            throw new IOException("Invalid release ZIP size or checksum");
+        return release;
     }
     async Task CheckUpdates(){
         if(checking||busy)return;
@@ -173,16 +202,24 @@ sealed class Launcher : Form {
         try{
             var result=await Task.Run(()=>{
                 ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
-                string head=ReadGithub("commits/main","application/vnd.github.sha");
-                if(!Regex.IsMatch(head,@"\A[0-9a-f]{40}\z"))throw new IOException("Invalid GitHub response");
+                Release latest=Latest();
                 string baseline=BaseCommit();
                 var cache=new Dictionary<string,bool>();
-                var pending=new Dictionary<string,string>();
+                var pending=new Dictionary<string,Release>();
                 foreach(string version in new[]{"13.6.3","1.6.2"}){
                     string id=Active(version);
                     string from=id==null?baseline:id.Substring(0,40);
-                    if(!cache.ContainsKey(from))cache[from]=Ahead(from,head);
-                    if(cache[from])pending[version]=head;
+                    string receipt=id==null?Path.Combine(Local,"release-"+version+".txt"):Path.Combine(Local,"versions",id,"RELEASE");
+                    if(File.Exists(receipt)){
+                        if(File.ReadAllText(receipt).Trim()!=latest.Key+"-"+latest.sha)pending[version]=latest;
+                        continue;
+                    }
+                    if(!cache.ContainsKey(from))cache[from]=String.IsNullOrEmpty(from)||Ahead(from,latest.sha);
+                    if(cache[from])pending[version]=latest;
+                    else if(id==null&&from==latest.sha&&File.Exists(Path.Combine(Root,GamePath(version)))){
+                        Directory.CreateDirectory(Local);
+                        File.WriteAllText(receipt,latest.Key+"-"+latest.sha);
+                    }
                 }
                 return pending;
             });
@@ -191,7 +228,7 @@ sealed class Launcher : Form {
             updateStatus="Up to date";
         }catch(Exception ex){
             if(IsDisposed)return;
-            updateStatus="Check unavailable";
+            offers.Clear();updateStatus="Check unavailable";
             Log("GitHub update check failed. "+ex.Message);
         }finally{
             checking=false;if(!IsDisposed){RefreshHome();Log(state.Text);}
@@ -272,7 +309,7 @@ sealed class Launcher : Form {
         if(pending){
             action.Text="Update";
             action.Enabled=!checking&&tools!=null&&both;
-            Status("Update available   •   "+offers[version].Substring(0,8),
+            Status("Update available   •   "+offers[version].Label,
                 both?"Get the latest game code from GitHub and rebuild with your local game files.":"Select the matching APK and OBB to update.",0);
         }else{
             action.Text=checking?"Checking…":ready?"Play":missing?"Set up && build":"Build game";
@@ -398,7 +435,7 @@ sealed class Launcher : Form {
         if(checking)return;
         if(busy || tools==null || !paths.All(File.Exists))return;
         string prompt="Build pvz2-windows.exe on this PC?\n\nSetup reads the selected APK and OBB locally. It may download NumPy and Pillow from PyPI and the vgmstream audio decoder from GitHub. Your game files stay on this PC.";
-        if(updating)prompt="Download and build revision "+offers[VersionId].Substring(0,8)+" from DeadHaven-dev/PVZ2_WindowPort on GitHub?\n\nThis runs new source code on your PC. The current build stays in its own folder. Your APK and OBB stay local.\n\n"+prompt;
+        if(updating)prompt="Download and build "+offers[VersionId].Label+" ("+(offers[VersionId].zip==null?"tagged source":offers[VersionId].zip.name+", "+Math.Ceiling(offers[VersionId].zip.size/1048576.0)+" MiB")+")"+" from DeadHaven-dev/PVZ2_WindowPort on GitHub?\n\nThis runs new source code on your PC. The current build stays in its own folder. Your APK and OBB stay local.\n\n"+prompt;
         if(tools.Missing.Count>0) prompt+="\n\nWindows Package Manager will also install these tools. You may see administrator prompts and large downloads.\n\n"+String.Join("\n",tools.Missing);
         if(MessageBox.Show(this,prompt,"Confirm local build",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
         try{
@@ -415,7 +452,7 @@ sealed class Launcher : Form {
                 action.Text=updating?"Updating…":"Building…";
                 Status("Checking your copy","Reading the APK and OBB locally.",4);
                 string args="--non-interactive --auto-decoder --apk "+Q(paths[0])+" --obb "+Q(paths[1]);
-                if(updating)args=offers[VersionId]+" "+VersionId+" "+Q(paths[0])+" "+Q(paths[1]);
+                if(updating)args=offers[VersionId].sha+" "+offers[VersionId].Key+" "+VersionId+" "+Q(paths[0])+" "+Q(paths[1]);
                 int result=await Run(args,updating);
                 if(result!=0 || !File.Exists(Game))
                     throw new InvalidOperationException("Build stopped. Check the message above and select Game files to try again.");

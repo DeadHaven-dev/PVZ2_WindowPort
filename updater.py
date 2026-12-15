@@ -1,5 +1,6 @@
-"""Build a pinned public main revision next to the current game. Never alter a checkout."""
+"""Build a pinned GitHub release next to the current game. Never alter a checkout."""
 from pathlib import Path
+import hashlib
 import os
 import json
 import re
@@ -24,11 +25,19 @@ def revision(root):
     return rev
 
 
-def unpack(stream, folder, sha):
+def unpack(stream, folder, sha, packaged=False):
     prefix = "PVZ2_WindowPort-" + sha + "/"
     with zipfile.ZipFile(stream) as archive:
+        if packaged:
+            # Legacy PVZ2Launcher.zip is flat. package.py adds a single wrapper.
+            roots = [p for p in ("", "pvz2-windows/") if p+"build.py" in archive.namelist()]
+            if len(roots) != 1:
+                raise ValueError("Unrecognized release ZIP layout")
+            prefix = roots[0]
         total = 0
         for entry in archive.infolist():
+            if packaged and not entry.filename.startswith(prefix):
+                continue
             if not entry.filename.startswith(prefix):
                 raise ValueError("Unexpected repository archive")
             name = entry.filename[len(prefix):]
@@ -44,20 +53,41 @@ def unpack(stream, folder, sha):
                 f.write(archive.read(entry))
 
 
-def install(root, sha, version, apk, obb):
+def download(sha, key, dest):
+    release_id, asset, digest = key.split("-")
+    packaged = asset != "0"
+    url = (f"https://api.github.com/repos/{REPO}/releases/assets/{asset}" if packaged
+           else f"https://codeload.github.com/{REPO}/zip/{sha}")
+    request = urllib.request.Request(url, headers={"Accept": "application/octet-stream",
+                                                  "User-Agent": "pvz2-windows-launcher"})
+    print("Downloading source for release " + release_id, flush=True)
+    checksum = hashlib.sha256()
+    limit = (2048 if packaged else 64) * 1024 * 1024
+    with urllib.request.urlopen(request, timeout=60) as response, tempfile.TemporaryFile() as f:
+        while chunk := response.read(1024 * 256):
+            checksum.update(chunk)
+            f.write(chunk)
+            if f.tell() > limit:
+                raise ValueError("Unexpected download size")
+        if packaged and checksum.hexdigest() != digest:
+            raise ValueError("Release ZIP checksum mismatch")
+        unpack(f, dest, sha, packaged)
+    for name in ("build.py", "requirements.txt", "source/CMakeLists.txt"):
+        if not (dest / name).is_file():
+            raise ValueError("Release is missing " + name)
+
+
+def install(root, sha, key, version, apk, obb):
     if not SHA.fullmatch(sha) or version not in ("13.6.3", "1.6.2"):
         raise ValueError("Invalid update target")
+    if not re.fullmatch(r"[1-9][0-9]*-(?:0-none|[1-9][0-9]*-[a-f0-9]{64})", key):
+        raise ValueError("Invalid release identifier")
     local = root / ".local"
     versions = local / "versions"
     versions.mkdir(parents=True, exist_ok=True)
     dest = Path(tempfile.mkdtemp(prefix=sha + "-", dir=versions))
-    print("Downloading source " + sha[:8], flush=True)
-    with urllib.request.urlopen(f"https://codeload.github.com/{REPO}/zip/{sha}", timeout=45) as response, tempfile.TemporaryFile() as f:
-        while chunk := response.read(1024 * 256):
-            f.write(chunk)
-            if f.tell() > 64 * 1024 * 1024:
-                raise ValueError("Unexpected download size")
-        unpack(f, dest, sha)
+    download(sha, key, dest)
+    (dest / "RELEASE").write_text(key + "-" + sha, encoding="ascii")
     modern = version == "13.6.3"
     if modern and not (dest / "source" / "modern_levels.py").is_file():
         raise ValueError("This revision cannot build 13.6.3")

@@ -97,9 +97,11 @@ The launcher verifies both files with SHA-256. The banner comes from the local e
 
 ## Updates
 
-On opening, the launcher checks the public main branch of [DeadHaven-dev/PVZ2_WindowPort](https://github.com/DeadHaven-dev/PVZ2_WindowPort). Choose **Check for updates** to check again. If GitHub is unreachable the existing game can still launch. Only the repository and Git revisions are queried. The game files stay local.
+On launch and when you select **Check for updates**, the launcher checks the [latest published release](https://github.com/DeadHaven-dev/PVZ2_WindowPort/releases/latest). Drafts, prereleases and ordinary pushes to main do not trigger an update. Offline play remains available.
 
-**Update** replaces **Play** when a newer commit is available. Confirm to download the selected source and build it under `.local/versions`. The new game becomes active after a successful build. If the launcher needs moved files or missing build tools, **Play installed** starts the existing game. A successful rebuild saves the new input paths. Prior installations and local edits stay in place. The launcher itself stays at its installed version. A Git clone uses its HEAD as the baseline. Use the published launcher bundle with a REVISION file if Git is unavailable.
+Publish **pvz2-windows-source.zip** from package.py for small game updates. The launcher also supports **pvz2-windows-launcher.zip** and the original **PVZ2Launcher.zip**. It prefers them in that order. It checks GitHub's SHA-256 digest and extracts only the build scripts, requirements and source. When none of these assets is present, it downloads GitHub's source ZIP for the commit pinned by the release tag.
+
+**Update** replaces **Play** for a new release. Confirm to build under .local/versions. The new game becomes active only after a successful build. If the launcher needs moved files or missing build tools, **Play installed** starts the existing game. A successful rebuild saves the new input paths. Prior installations and local edits stay in place. The launcher itself stays at its installed version. A Git clone uses its HEAD as the baseline. Use the published launcher bundle with a REVISION file if Git is unavailable.
 
 ## Supported game files
 
