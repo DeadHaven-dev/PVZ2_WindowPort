@@ -304,7 +304,7 @@
     g.feed(nut);expect(nut.hp==12000,"Wall-nut shield health");
     auto buster=g.makePlant(2,2,11);
     g.graves.push_back({2,2});
-    for(int i=0;i<239;++i)g.grow(buster);
+    for(int i=0;i<299;++i)g.grow(buster);
     expect(g.graves.front().hp>0,"Grave Buster ended early");
     g.grow(buster);
     expect(g.graves.front().hp==0&&buster.hp==0,"Grave Buster completion");

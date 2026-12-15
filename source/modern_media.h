@@ -145,7 +145,7 @@ struct Art {
     }
     map<string,unsigned> images;
     map<string,Track,less<>> tracks;
-    void load(){
+    void load(bool selectorOnly=false){
         atlas.open(L"content/art.pak");
         Reader file(L"content/art.pak");
         char hdr[8];file.bytes(hdr,8);
@@ -158,7 +158,10 @@ struct Art {
             file.f.seekg(bytes,ios::cur);
         }
         for(auto n=file.n();n--;){auto key=file.str();images[key]=file.n(unsigned(tiles.size()-1));}
-        for(auto n=file.n();n--;){
+        // The campaign selector needs the portal and lock clips at the front of the pack.
+        auto count=file.n();
+        if(selectorOnly)count=min(6u,count);
+        for(auto n=count;n--;){
             auto key=file.str();auto& t=tracks[key];t.fps=file.n(240);t.frames.resize(file.n(10000));
             t.trigger=file.get<int>();t.pivotX=file.get<float>();t.pivotY=file.get<float>();t.scale=file.get<float>();
             if(!t.fps || t.frames.empty())throw runtime_error("Empty animation.");
@@ -167,6 +170,12 @@ struct Art {
                 // Dragon damage overlays accumulate as each phase loses armor.
                 if(key.starts_with("dragon/"))for(auto& layer:f)
                     if(layer.mask&&layer.mask<=7)layer.mask=1u<<(layer.mask-1);
+                // The last layer of every chewing frame is gravebuster_dirt.
+                // It stays on the lawn as the plant and stone descend together.
+                if(key=="gravebuster/attack1"&&!f.empty()){
+                    for(auto& layer:f)layer.mask=1;
+                    f.back().mask=2;
+                }
                 for(auto& l:f)if(l.tile>=tiles.size())throw runtime_error("Invalid layer.");
             }
             if(key.starts_with("POPANIM_WORLDMAP_"))t.linkScene();
@@ -210,8 +219,13 @@ struct Sound {
     IXAudio2SourceVoice *roll=nullptr,*bounce=nullptr,*flame=nullptr;
     IXAudio2SourceVoice *disco=nullptr,*shield=nullptr,*walk=nullptr;
     IXAudio2SourceVoice *jester=nullptr,*dragon=nullptr,*ambience=nullptr;
+    IXAudio2SourceVoice *spaceAccent=nullptr,*hologram=nullptr,*imp=nullptr,*parrot=nullptr,*glow=nullptr;
+    bool inSpace=false;
     IXAudio2SourceVoice *neonStun=nullptr,*sparkle=nullptr,*cactus=nullptr,*storm=nullptr,*conveyor=nullptr;
     vector<IXAudio2SourceVoice*> voices;
+    // 13.6.3 Pharaoh containers have separate voice limits for knocks, breaks and speech.
+    array<IXAudio2SourceVoice*,8> coffin{};
+    bool coffinVocal(){return !coffin[7]&&uniform_int_distribution<int>(1,100)(soundRng)<=5;}
     bool mute=false,testing=false,musicEnabled=true,effectsEnabled=true;
     string music,genre;
     minstd_rand soundRng{GetTickCount()};
@@ -360,8 +374,19 @@ struct Sound {
         }
         erase_if(voices,[this](auto v){XAUDIO2_VOICE_STATE s{};v->GetState(&s,XAUDIO2_VOICE_NOSAMPLESPLAYED);
             if(s.BuffersQueued)return false;
-            for(auto slot:{&speedCue,&speech,&wizard,&roll,&bounce,&flame,&disco,&shield,&walk,&jester,&dragon,&neonStun,&sparkle,&cactus,&storm,&conveyor,&ambience,&pickup})if(*slot==v)*slot=nullptr;
+            for(auto& slot:coffin)if(slot==v)slot=nullptr;
+            for(auto slot:{&speedCue,&speech,&wizard,&roll,&bounce,&flame,&disco,&shield,&walk,&jester,&dragon,&neonStun,&sparkle,&cactus,&storm,&conveyor,&ambience,&pickup,&spaceAccent,&hologram,&imp,&parrot,&glow})if(*slot==v)*slot=nullptr;
             v->DestroyVoice();return true;});
+        if(inSpace&&!spaceAccent){
+            // Three of the six equal-weight children play the same quiet WEM.
+            static constexpr float gains[]={.6531f,.3273f,.2317f,.3273f};
+            int slot=min(3,uniform_int_distribution<int>(0,5)(soundRng));
+            play("spaceAccent"+to_string(slot),.55f*gains[slot]);
+        }
+    }
+    void spaceAmbience(bool wind){
+        inSpace=engine&&effectsEnabled;
+        if(inSpace&&wind)play("spaceWind",.55f*.125893f);
     }
     void stopCue(IXAudio2SourceVoice*& v){
         if(!v)return;
@@ -377,6 +402,7 @@ struct Sound {
         else if(world=="cowboy")play("Play_WildWest_Wind",.55f*.050119f); // -26
     }
     void play(const string& key,float volume=.55f,bool loop=false,float pitch=1){
+        if(key=="Play_UI_Map_Zomboss_Hologram_Off")stopCue(hologram);
         if(key.starts_with("Play_Zomb_Beach_Zomboss_")){
             if(key.ends_with("_Suction_Off")||key.ends_with("_Stun_Start")||key.ends_with("_Tangled_On")||key.ends_with("_Die_Start"))stopCue(dragon);
             if(key.ends_with("_Stun_Stop")||key.ends_with("_Tangled_Off")||key.ends_with("_Die_Start")){stopCue(neonStun);stopCue(shield);}
@@ -422,13 +448,30 @@ struct Sound {
         if(key=="Play_LostCity_Trap_Boulder_Rolling_Bounce"&&!bounce)play("boulderBounce",volume);
         if(key=="Play_LostCity_Trap_Flame_Start")play("flameLoop",volume);
         auto i=clips.find(key=="jam_metal"?nextPart():key);if(i==clips.end())return;
-        auto& c=i->second.pick(soundRng);
-        // Sibling Play actions belong to the event, even when its first
-        // action chose an alternate recording.
+        // Sibling Play actions have independent rolls and voice limits.
         for(auto& layer:i->second.layers)play(layer,volume,false,pitch);
+        IXAudio2SourceVoice** coffinSlot=nullptr;
+        if(key.starts_with("Play_Zomb_Egypt_Pharaoh_Impact_")){
+            bool vocal=key.ends_with("_Hit+1"),hit=key.ends_with("_Hit");
+            if(vocal&&!coffinVocal())return;
+            if(hit){
+                volume*=.501187f; // -6 dB
+                pitch*=exp2f(uniform_real_distribution<float>(-200,200)(soundRng)/1200);
+            }else if(vocal){
+                volume*=.354813f; // -9 dB
+                pitch*=exp2f(uniform_real_distribution<float>(580,880)(soundRng)/1200);
+            }
+            int end=hit?4:vocal?8:7;
+            for(int n=hit?0:vocal?7:4;n<end;++n)if(!coffin[n]){coffinSlot=&coffin[n];break;}
+            if(!coffinSlot)return;
+        }
+        auto& c=i->second.pick(soundRng);
         bool fan=key=="Play_Zomb_Beach_Zomboss_Suction_On_Fan_Starts+1";
         auto slot=key=="Play_PrizePickup"?&pickup:
-                  key=="Play_Amb_Tutorial_Garden_BG_LP"||key=="Play_PVZ_Pirate_BG_WaterBubble_LP_02"||key=="Play_WildWest_Wind"?&ambience:
+                  key=="Play_Imp_Vox"?&imp:key=="Play_Captain_Parrot"?&parrot:
+                  key=="Play_Zomb_Global_Nitro_Mvmt_Glow"?&glow:
+                  key.starts_with("spaceAccent")?&spaceAccent:key=="Play_UI_Map_Zomboss_Hologram_On+1"?&hologram:
+                  key=="spaceWind"||key=="Play_Amb_Tutorial_Garden_BG_LP"||key=="Play_PVZ_Pirate_BG_WaterBubble_LP_02"||key=="Play_WildWest_Wind"?&ambience:
                   key=="Play_UI_PowerUp_WizardFinger"||key=="powerFlameLoop"?&wizard:
                   key.starts_with("Play_VO_CrazyDave_")||key.starts_with("Play_VO_TimeMachine_Emote_")||
                   key.starts_with("Play_VO_Zomboss_Scrawl_")?&speech:
@@ -448,7 +491,7 @@ struct Sound {
         if(FAILED(engine->CreateSourceVoice(&v,&c.fmt)))return;
         XAUDIO2_BUFFER buf{};buf.Flags=XAUDIO2_END_OF_STREAM;buf.pAudioData=c.pcm.data();buf.AudioBytes=UINT32(c.pcm.size());
         if(loop&&variedJam())buf.Flags=0;
-        else if((loop&&key!="win"&&key!="loss"&&!key.ends_with("Win")&&!key.ends_with("Loss"))||slot==&ambience||slot==&conveyor||slot==&storm||slot==&wizard||slot==&flame||slot==&bounce||slot==&walk||slot==&shield||slot==&jester||slot==&dragon||slot==&neonStun||slot==&cactus)
+        else if((loop&&key!="win"&&key!="loss"&&!key.ends_with("Win")&&!key.ends_with("Loss"))||slot==&ambience||slot==&glow||slot==&conveyor||slot==&storm||slot==&wizard||slot==&flame||slot==&bounce||slot==&walk||slot==&shield||slot==&jester||slot==&dragon||slot==&neonStun||slot==&cactus)
             buf.LoopCount=XAUDIO2_LOOP_INFINITE;
         if(fan||slot==&jester||slot==&cactus||slot==&sparkle||key=="powerFlameLoop"){
             // Authored delays for the secondary Play actions.
@@ -471,11 +514,15 @@ struct Sound {
         if(FAILED(v->SubmitSourceBuffer(&buf))||FAILED(v->Start())){v->DestroyVoice();return;}
         if(loop)song=v;else voices.push_back(v);
         if(slot)*slot=v;
+        if(coffinSlot)*coffinSlot=v;
         if(slot==&sparkle){sparkleStop={};sparkleGain=volume;}
     }
     void track(const string& name){
-        if(name.empty()||name=="title"||name=="space")
-            for(auto slot:{&speech,&wizard,&roll,&bounce,&flame,&disco,&shield,&walk,&jester,&dragon,&neonStun,&sparkle,&cactus,&storm,&conveyor,&ambience})stopCue(*slot);
+        if(inSpace){inSpace=false;stopCue(spaceAccent);stopCue(ambience);stopCue(hologram);}
+        if(name.empty()||name=="title"||name=="space"){
+            for(auto& slot:coffin)stopCue(slot);
+            for(auto slot:{&speech,&wizard,&roll,&bounce,&flame,&disco,&shield,&walk,&jester,&dragon,&neonStun,&sparkle,&cactus,&storm,&conveyor,&ambience,&imp,&parrot,&glow})stopCue(*slot);
+        }
         bool twoFlags=name=="egyptFlag"||name=="pirateFlag"||name=="cowboyFlag"||name=="modernFlag"||
             name=="lostcityFlag"||name=="futureFlag"||name=="darkFlag"||name=="dinoFlag";
         if(name==music&&name!="iceageFlag"&&name!="beachFlag"&&!twoFlags)return;
@@ -512,44 +559,44 @@ struct Paint:Art {
     ComPtr<IDWriteFactory> dw;
     ComPtr<IDWriteFontCollection1> garden;
     void gameFont(){
-        // Load the two private OBB fonts without installing them into Windows.
+        // Keep the OBB's UI and character fonts private to the game.
         ComPtr<IDWriteFactory5> factory5;
-        ComPtr<IDWriteFontFile> file,terror;
         ComPtr<IDWriteFontSetBuilder1> builder;
         ComPtr<IDWriteFontSet> set;
-        auto path=fs::absolute(L"content/garden.ttf");
-        auto warning=fs::absolute(L"content/terror.ttf");
-        if(FAILED(dw.As(&factory5)) ||
-           FAILED(dw->CreateFontFileReference(path.c_str(),nullptr,&file)) ||
-           FAILED(factory5->CreateFontSetBuilder(&builder)) ||
-           FAILED(builder->AddFontFile(file.Get())) ||
-           FAILED(dw->CreateFontFileReference(warning.c_str(),nullptr,&terror)) ||
-           FAILED(builder->AddFontFile(terror.Get())) ||
-           FAILED(builder->CreateFontSet(&set)))return;
+        if(FAILED(dw.As(&factory5))||FAILED(factory5->CreateFontSetBuilder(&builder)))return;
+        for(auto name:{L"garden.ttf",L"terror.ttf",L"brianne.ttf",L"pico.ttf"}){
+            ComPtr<IDWriteFontFile> file;
+            auto path=fs::absolute(L"content")/name;
+            if(FAILED(dw->CreateFontFileReference(path.c_str(),nullptr,&file))||
+               FAILED(builder->AddFontFile(file.Get())))return;
+        }
+        if(FAILED(builder->CreateFontSet(&set)))return;
         factory5->CreateFontCollectionFromFontSet(set.Get(),&garden);
     }
     ComPtr<ID2D1HwndRenderTarget> hwnd;
     ComPtr<ID2D1RenderTarget> rt;
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<ID2D1LinearGradientBrush> headerShade;
+    array<ComPtr<ID2D1RadialGradientBrush>,worldCount+1> portalGlow;
     map<int,ComPtr<IDWriteTextFormat>> fonts;
     // DirectWrite layouts are device independent. A single caption used
     // to be shaped five times per frame for the outline and the fill.
-    using Caption=tuple<int,float,float,wstring>;
+    using Caption=tuple<int,float,float,wstring,bool>;
     map<Caption,ComPtr<IDWriteTextLayout>> layouts;
     array<decltype(layouts)::iterator,384> layoutOrder{};
     size_t nextLayout=0;
     D2D1::Matrix3x2F screen;
     float zoom=1,ox=0,oy=0;
-    void init(){
+    void init(bool selectorOnly=false){
         check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf()));
         check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),(IUnknown**)dw.GetAddressOf()));
         gameFont();
-        load();
+        load(selectorOnly);
     }
     void release(){
         for(auto& t:tiles){t.bitmap.Reset();t.impact.Reset();t.charged.Reset();}
         for(auto& page:pages)page.bitmap.Reset();
+        for(auto& glow:portalGlow)glow.Reset();
         headerShade.Reset();brush.Reset();rt.Reset();hwnd.Reset();
     }
     void size(UINT x,UINT y){
@@ -631,7 +678,7 @@ struct Paint:Art {
         brush->SetColor(D2D1::ColorF(color,a));auto rect=D2D1::RectF(x,y,x+w,y+h);
         if(r)rt->FillRoundedRectangle(D2D1::RoundedRect(rect,r,r),brush.Get());else rt->FillRectangle(rect,brush.Get());
     }
-    void shadeHeader(){
+    void shadeHeader(float left=0,float right=W){
         if(!headerShade){
             D2D1_GRADIENT_STOP stops[]={{0,D2D1::ColorF(0x030518,.91f)},
                 {.55f,D2D1::ColorF(0x030518,.69f)},{1,D2D1::ColorF(0x030518,0.f)}};
@@ -640,12 +687,12 @@ struct Paint:Art {
             check(rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(
                 D2D1::Point2F(0,0),D2D1::Point2F(0,116)),colors.Get(),&headerShade));
         }
-        rt->FillRectangle(D2D1::RectF(0,0,W,116),headerShade.Get());
+        rt->FillRectangle(D2D1::RectF(left,0,right,116),headerShade.Get());
     }
     void disk(float x,float y,float w,float h,unsigned color,float a=1){
         brush->SetColor(D2D1::ColorF(color,a));rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x,y),w,h),brush.Get());
     }
-    void text(const wstring& s,float x,float y,float w,float h,int sz,unsigned color=0xfff9d5,bool shade=true,bool terror=false){
+    void text(const wstring& s,float x,float y,float w,float h,int sz,unsigned color=0xfff9d5,bool shade=true,bool terror=false,bool bottomRight=false){
         if(s.empty())return;
         int face=terror?-sz:sz;
         auto& fmt=fonts[face];if(!fmt){
@@ -654,11 +701,15 @@ struct Paint:Art {
                 DWRITE_FONT_STRETCH_NORMAL,sz*(!garden?1.f:terror?1.28f:1.25f),L"en-us",&fmt));
             fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         }
-        Caption key{face,w,h,s};
+        Caption key{face,w,h,s,bottomRight};
         auto entry=layouts.find(key);
         if(entry==layouts.end()){
             ComPtr<IDWriteTextLayout> layout;
             check(dw->CreateTextLayout(s.data(),UINT(s.size()),fmt.Get(),w,h,&layout));
+            if(bottomRight){
+                layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_FAR);
+            }
             // Spread evictions across frames as new counters and map labels appear.
             if(layouts.size()==layoutOrder.size())layouts.erase(layoutOrder[nextLayout]);
             entry=layouts.emplace(std::move(key),std::move(layout)).first;
@@ -770,7 +821,7 @@ inline bool Art::loops(string_view key){
         key.ends_with("/idle")||key.ends_with("/walk")||key.ends_with("/eat")||
         key.ends_with("/loop")||key.ends_with("_loop")||key.ends_with("_walk")||key.ends_with("_eat")||
         key.starts_with("chardguard/idle_leaves")||key=="magnetshroom/busy"||
-        key=="spikerock/plantfood"||key=="guacodile/plantfood"||
+        key=="gravebuster/attack1"||key=="spikerock/plantfood"||key=="guacodile/plantfood"||
         key=="west_bull/run"||key=="chicken_farmer/walk with chickens"||
         key=="speakers/idle2"||key=="band/idle_zombie_band"||key.starts_with("concert/idle_")||
         key=="chicken/idle2"||key=="chicken/chicken_bucket"||

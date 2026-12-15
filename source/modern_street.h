@@ -47,16 +47,19 @@ enum class Pan {Off,Out,Frame,Rise,Picking,Hide,Inspect,Show,Dismiss,Wait,Back};
 Pan pan=Pan::Off;
 double panTime=0,introTime=0;
 int streetCalls=0,eye=1;
+size_t trayUpload=0;
 double eyeTime=0;
 bool viewHeld=false;
 void restEye(){eyeTime=-uniform_real_distribution<double>(2,6)(sceneryRng);}
 bool quickEntry=false,fromHome=false,directFrame=false;
 void setPan(Pan next){pan=next;panTime=0;}
+float seedScroll=0;
 void openChooser(){
+    seedScroll=0;
     auto& s=stage();
     page=Page::Chooser;
     placeCrowd();
-    introTime=0;streetCalls=0;eye=1;restEye();viewHeld=false;
+    introTime=0;trayUpload=0;streetCalls=0;eye=1;restEye();viewHeld=false;
     directFrame=s.exercise=="Banana"&&!done.contains(s.id)&&!retry;
     fromHome=directFrame||s.foodIntro||s.id=="egypt3"||s.exercise=="Cart"||s.exercise=="Grass"||s.exercise=="Tile";
     setPan(Pan::Out);

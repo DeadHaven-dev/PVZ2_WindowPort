@@ -26,7 +26,7 @@ inline unsigned animationFrame(double t,unsigned rate){
     return unsigned(std::max(0.,t)*rate+1.e-7);
 }
 
-enum class Scene { splash, title, service, intro, loading, outro, tutorialPrompt, days, settings, players, rename, controls, lawn, pickup, reward, lost, story, chooser, album, map, universe, worldPreview, pyramidHall };
+enum class Scene { splash, title, service, intro, loading, outro, tutorialPrompt, days, settings, players, rename, controls, lawn, pickup, reward, lost, story, chooser, album, map, universe, worldPreview, pyramidHall, resetPick, resetConfirm, resetLoss };
 enum class Kind { pea, flower, nut, mine, cabbage, iceberg, bonk, repeater, bloomerang, buster, twinSun, three, kernel, melon, snap, spike, coco, bean, shovel, food, none };
 enum class Lesson { plantPea, collectSun, secondPea, flowers, dig, defend };
 enum class Cue { ready, set, startPlant, shot, splat, coneHit, bucketHit, bite, crunch, finishBite, prize, mower, mineRise, blast, dave, penny, click, plant, dig, select, coin, sun, hugeWarning, secondWarning, lastWarning, flagSiren, finalWave, shovelLift, groan, crowd, egyptGroan, tacoBite, arrival, logo, pan, playDown, playUp, nextDown, nextUp, limb, mummyFall, swingRope, gullCall, gullFlap, gullLoss, snapAttack, snapPower, spikePower, barrelHit, barrelBreak, parrotVoice, parrotWings, impVoices, boatShoot, boatBreak, boatEnd, boatRoll, cocoFire, cocoBoom, cocoPower, beanKick, beanPower, beanPick, fire, ice, punch, toss, coinFall, silver, mowerEnter, loss, tunnel, offerSeeds, startSeeds, siphon, raDeath,
@@ -50,6 +50,7 @@ struct Profile { int cleared=0; bool music=true,effects=true; int coins=0; Tutor
     bool assist=false;
     std::array<int,3> cannonBest{};
     adventure::Progress adventure{};
+    unsigned long long resetGeneration=0;
     bool medal(int index) const {
         return index>=0 && index<int(cannonBest.size()) && cannonBest[index]>=gameData::courses[index+1].target;
     }
@@ -914,13 +915,16 @@ struct Game {
         default:return Kind::none;
         }
     }
-    bool ready(Kind k) const {
+    bool selectable(Kind k) const {
         int n=int(k);
         if(inspecting() || buyDrill())return false;
         if(k==Kind::food)return !planning && hasFood() && food>0;
         if(practicing() || noPackets())return false;
         return k==Kind::shovel ? stage>=2 :
-               n>=0 && n<int(Kind::shovel) && packetSlot(n)>=0 && (beltDay() || (cooldown[n]<=0 && sun>=seed(n).cost));
+               n>=0 && n<int(Kind::shovel) && packetSlot(n)>=0 && (beltDay() || sun>=seed(n).cost);
+    }
+    bool ready(Kind k) const {
+        return selectable(k) && (k>=Kind::shovel || beltDay() || cooldown[int(k)]<=0);
     }
     bool select(Kind k,int slot=-1) {
         if(scene!=Scene::lawn || paused || openingPhase()<3) return false;
@@ -931,9 +935,8 @@ struct Game {
         if(practicing())return false;
         if(required()!=Kind::none && required()!=k) {message(L"Follow the highlighted lesson first.");return false;}
         if(k!=Kind::shovel && (int(k)>=int(Kind::shovel) || k==Kind::none || packetSlot(int(k))<0)) return false;
-        if(!ready(k)) {
-            message(k==Kind::shovel ? L"The shovel unlocks on Day 3." :
-                cooldown[int(k)]>0 ? L"This seed packet is recharging." : L"Collect more sun for this plant.");
+        if(!selectable(k)) {
+            message(k==Kind::shovel ? L"The shovel unlocks on Day 3." : L"Collect more sun for this plant.");
             return false;
         }
         if(beltDay())beltIndex=slot>=0 && slot<packetCount && packetOrder[slot]==int(k)?slot:packetSlot(int(k));

@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include "world_select.h"
 #include <fstream>
 #include <functional>
 #include <set>
@@ -49,13 +50,15 @@ inline void readZone(const std::string& line,ZoneBook& book){
 struct PinataPrize {
     int coins=0;
     std::vector<std::pair<std::string,int>> packets;
+    int setBonus=0;
     bool operator==(const PinataPrize&) const = default;
 };
 using PrizeBook=std::map<std::string,PinataPrize>;
+#include "world_stamps.h"
 inline std::string prizesText(const PrizeBook& book){
     std::ostringstream out;
     for(auto& [id,p]:book){
-        out<<"\nPVZ2-P1 "<<id<<' '<<p.coins;
+        out<<"\nPVZ2-P2 "<<id<<' '<<p.coins<<' '<<p.setBonus;
         for(auto& [plant,n]:p.packets)out<<' '<<plant<<' '<<n;
     }
     return out.str();
@@ -64,13 +67,14 @@ inline void readPrize(const std::string& line,const Clears& wins,PrizeBook& book
     std::istringstream in(line);
     std::string tag,id,key;
     PinataPrize p;
-    if(!(in>>tag>>id>>p.coins)||tag!="PVZ2-P1"||!wins.contains(id)||p.coins<0||p.coins>100000)return;
+    if(!(in>>tag>>id>>p.coins)||(tag!="PVZ2-P1"&&tag!="PVZ2-P2")||!wins.contains(id)||p.coins<0||p.coins>100000)return;
+    if(tag=="PVZ2-P2"&&(!(in>>p.setBonus)||p.setBonus<0||p.setBonus>1000))return;
     while(in>>key){
         int n;
         if(key.size()>64||!(in>>n)||n<1||n>10000||p.packets.size()>=16)return;
         p.packets.emplace_back(key,n);
     }
-    if(!p.packets.empty())book.emplace(id,std::move(p));
+    if(!p.packets.empty()||(tag=="PVZ2-P2"&&stampSet(id)))book.emplace(id,std::move(p));
 }
 struct Host {
     std::function<void(const std::string&)> record;
@@ -81,7 +85,7 @@ struct Host {
     std::function<Wallet(int,int,unsigned)> account;
     bool assist=false;
     std::function<bool(int,Wallet&)> transact;
-    std::function<bool(const std::string&,const PinataPrize&,Wallet&)> grant;
+    std::function<bool(const std::string&,const PinataPrize&,Wallet&,PrizeBook&)> grant;
     std::function<bool(const ZoneBook&,int,Wallet&)> saveZones;
 };
 struct Progress {
@@ -100,7 +104,7 @@ inline bool importClears(const std::filesystem::path& path,Clears& wins,PrizeBoo
     std::ifstream in(path);
     bool skip=false;
     for(std::string line;std::getline(in,line);){
-        if(line.starts_with("PVZ2-P1 ")){
+        if(line.starts_with("PVZ2-P1 ")||line.starts_with("PVZ2-P2 ")){
             if(book)readPrize(line,wins,*book);
         }else if(line.starts_with("PVZ2-Z1 ")){
             if(zones)readZone(line,*zones);

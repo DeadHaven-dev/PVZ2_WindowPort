@@ -22,14 +22,16 @@ void initIceEnemy(Enemy& e){
     if(e.b->id=="iceage_dodo"){e.skill=iceInitialSetRandomChanceForJump;e.smashColumn=10;}
 }
 void iceCues(const Enemy& e,double before,double after){
+    if(e.silhouette)return;
     auto play=[&](const auto& cues){
         auto key=e.key();string_view clip(key);clip.remove_prefix(e.b->id.size()+1);
-        double len=duration(key),t=fmod(max(0.,before),len),end=t+after-before;
-        for(auto& cue:cues)if(clip==cue.clip&&((t<=cue.time&&cue.time<end)||cue.time+len<end))audio.play(cue.event);
+        playFoeCues(cues,clip,before,after,!e.dead&&e.action.empty()?duration(key):0);
     };
     const auto& id=e.b->id;
     if(id=="iceage_hunter")play(iceage_hunterCues);
-    else if(id=="iceage_gargantuar")play(iceage_gargantuarCues);
+    else if(id=="iceage_gargantuar"){
+        play(iceage_gargantuarCues);
+    }
     else if(id=="iceage_weaselhoarder")play(iceage_weaselhoarderCues);
     else if(id=="iceage_weasel")play(iceage_weaselCues);
     else if(id=="iceage_troglobite")play(iceage_troglobiteCues);

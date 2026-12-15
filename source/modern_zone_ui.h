@@ -149,7 +149,7 @@ void zoneScreen(){
     if(start+8<count)pic("next",1243,533,54,54);
     for(int j=0;j<8&&start+j<count;++j){
         float x=434+100*j;
-        pic("ready",x,530,95,60);pic("seed"+seeds[z.deck[start+j]].id,x+6,532,77,54);
+        packetFace(*this,"seed"+seeds[z.deck[start+j]].id,x,530,95.f/119);
     }
     btn(43,658,274,77,L"Save & Quit","brown",28);
     if(zonePayout()>0)btn(356,658,289,77,L"Cash Out   "+to_wstring(zonePayout()),"purple",25);

@@ -37,48 +37,27 @@ def cpp(x):
 
 
 def pinata_data(res, english, days):
-    # Level parameters select slot configurations, which can share a loot
-    # table but differ in both the number and kinds of rewards to reveal.
+    # Keep the original guaranteed coin drops and localized portrait names.
+    # The album replaces random PlantXP draws with first-clear stamps.
     loot = res.table("pinatacoreloot")
     slots = loot["slot_configs"]["SlotConfigs"]
     tables = loot["rewards_tables"]["RewardsTables"]
-    names, rules, indices, by_day = {}, [], {}, []
-
-    def packets(table):
-        pool = []
-        for row in table["PlantXP"]:
-            key = row["PlantType"]
-            names[key] = english[key.upper()]  # Includes non-Adventure plants.
-            pool.append([key, row["Min"], row["Max"], row["Weight"]])
-        return pool
-
-    bonus = packets(tables["bonus_standard"])
+    names, by_day = {}, []
     for day, (world, key) in days.items():
-        if key not in indices:
-            config = slots[key]
-            table = tables[config["RewardsTable"]]
-            pool = packets(table)
-            layout = config["Slots"]
-            coins = table.get("Coins", [])
-            draws = layout.count("PlantXP")
-            extra = "Bonus" in layout
-            if (layout != ["Coins"]*bool(coins) + ["PlantXP"]*draws + ["Bonus"]*extra
-                    or extra and config["BonusTable"] != "bonus_standard"
-                    or coins and (len(coins) != 1 or coins[0]["Min"] != coins[0]["Max"])
-                    or not 0 < draws <= len(pool)):
-                raise ValueError("Unexpected Adventure piñata layout: "+key)
-            indices[key] = len(rules)
-            rules.append([key, coins[0]["Min"] if coins else 0, draws, extra, pool])
-        if slots[key]["PinataType"] != world:
-            raise ValueError("Mismatched Adventure piñata art: "+day)
-        by_day.append([day, indices[key]])
-
+        config=slots[key]
+        if config["PinataType"] != world:
+            raise ValueError("Mismatched Adventure pinata art: "+day)
+        table=tables[config["RewardsTable"]]
+        coins=table.get("Coins", [])
+        if coins and (len(coins)!=1 or coins[0]["Min"]!=coins[0]["Max"]):
+            raise ValueError("Unexpected pinata coin range: "+key)
+        by_day.append([day, max(100,coins[0]["Min"] if coins else 0)])
+        for pool in (table,tables["bonus_standard"]):
+            for row in pool["PlantXP"]:
+                plant=row["PlantType"]
+                names[plant]=english[plant.upper()]
     return [
-        "struct PacketRoll {const char* id; int low,high,weight;};",
-        "struct PinataRule {const char* name; int coins,draws; bool bonus; vector<PacketRoll> packets;};",
-        "const vector<PinataRule> pinataRules="+cpp(rules)+";",
         "const map<string,int> pinataDays="+cpp(by_day)+";",
-        "const vector<PacketRoll> pinataBonus="+cpp(bonus)+";",
         "const map<string,wstring> pinataNames={"+",".join(
             "{"+cpp(k)+",L"+cpp(v)+"}" for k,v in sorted(names.items()))+"};"]
 
@@ -212,6 +191,29 @@ def build(obb, dest):
               f'constexpr double leafLifetime={leaf["ExpireDuration"]},leafFade={leaf["FadeOutDuration"]},leafBlink={leaf["BlinkOutDuration"]};',
               f'constexpr int sunValue={sun["SunValue"]};',
               f'constexpr double leafRadius={leaf["Dimensions"]["x"]/2};']
+    # The 1536 atlas stores trimmed rectangles and top-left offsets in a
+    # common coordinate system. Round each origin before subtracting READY.
+    def packet(tag):
+        return res.pics["IMAGE_UI_PACKETS_"+tag][1]
+    def delta(layer,axis):
+        return (layer.get(axis,0)+1)//2-(packet("READY")[axis]+1)//2
+    packets=[]
+    for k in PLANTS:
+        p={} if k.startswith("tool_") else types[k]
+        card=packet(k.upper().replace("TOOL_","TOOLS_"))
+        home=p.get("HomeWorld")
+        premium=bool(p.get("Premium"))
+        theme=home in WORLDS[1:]
+        bg="premium" if premium else "frame"+home if theme else "ready"
+        base=packet("MODERNDAY" if home=="modern" else home.upper()) if theme else packet("READY")
+        # Bowling projectiles have transparent padding and no trim origin.
+        # Center their native half-size canvas over the tool packet frame.
+        if "x" not in card and "y" not in card:
+            x,y = ((base[dim]-card[dim])/4 for dim in ("aw","ah"))
+        else:
+            x,y = delta(card,"x"),delta(card,"y")
+        packets.append(["seed"+k,[bg,x,y,delta(base,"y"),premium]])
+    fields.append("const map<string,PacketArt> packetArt="+cpp(packets)+";")
     suns = [pickups[k] for k in ("sun_small","sun_medium","sun","sun_large")]
     fields.append("constexpr SunRule sunRules[]="+cpp([
         [item["SunValue"],item.get("Scale",1),item["Dimensions"]["x"]/2] for item in suns])+";")
@@ -537,7 +539,9 @@ def build(obb, dest):
         return offset.get("x", 0), offset.get("y", 63)
     fields.append("const std::map<std::string, Breed> breeds="+cpp(
         # ZombiePropertySheet initializes SpeedVariance to 0.10 (13.6.3 ARM64 0x187c7e4).
-        [(k,v+[footprints.get(k,[]),lawn_art(early(k),early(k)),early(k).get("SpeedVariance",.10),k in magnetic,*hypno_offset(k)])
+        [(k,v+[footprints.get(k,[]),lawn_art(early(k),early(k)),early(k).get("SpeedVariance",.10),k in magnetic,*hypno_offset(k),
+               ztypes[k].get("ZombieClass")=="ZombieImp",
+               *[early(k).get("SoundOn"+event,"") for event in ("Idle","TakeDamage","Ash","Electrocute")]])
          for k,v in enemies.items()])+";")
     fields.extend(ice_data(res,types,props,projectiles,cpp,ref))
     fields.extend(future_data(res,types,props,projectiles,cpp,ref))
@@ -583,12 +587,12 @@ def build(obb, dest):
     fields.append(f'constexpr double westThrowHP={west["HealthThresholdToImpAmmoLayers"][0]["HealthPercentThrowImp"]};')
     fields.append(f'constexpr double westImpX={west["ImpSpawnOffset"]["x"]}, westImpZ={west["ImpSpawnOffset"]["z"]};')
     for kind,prefix in (("cowboy_gargantuar","garg"),("west_bull","bull"),
-                        ("egypt_gargantuar","egyptGarg"),("pirate_gargantuar","pirateGarg"),("mummy","mummy")):
+                        ("egypt_gargantuar","egyptGarg"),("pirate_gargantuar","pirateGarg"),("mummy","mummy"),("seagull","gull")):
         raw = bytes(res.bundle.file(*res.pams[ztypes[kind]["PopAnim"]]))
         pam = Animation(raw)
         # These older footsteps use a lowercase command, unlike boss clips.
         steps = re.findall(rb'playsample..(Play_Zomb_[a-zA-Z_]+)',raw)
-        pam.samples.extend((i,s.decode()) for i,s in zip(pam.commands["playsample"],steps,strict=True))
+        pam.samples.extend((i,s.decode()) for i,s in zip(pam.commands.get("playsample",[]),steps,strict=True))
         events = [list(row) for row in dict.fromkeys(map(tuple,clip_cues(pam)))]
         if kind=="west_bull":
             for cue in events:cue[0]=cue[0].removeprefix("bull ")
@@ -602,6 +606,15 @@ def build(obb, dest):
               "InitialShotCooldown","ShotCooldown","TimeToWalkInToPosition"):
         fields.append(f'constexpr auto cannon{k}={cannon[k]};')
     world_list = res.worlds.values()
+    islands = []
+    for wi, name in enumerate(WORLDS):
+        entry = res.worlds[name]
+        offset = entry["UniverseIconOffset"]
+        if wi and (entry["Hidden"] or entry["Disabled"] or entry["WorldResources"]["ID"] != wi):
+            raise ValueError("Adventure selector does not match the map list: "+name)
+        islands.append(["map"+name if wi else "home",entry["Difficulty"],
+                        offset["mX"],offset["mY"],entry["UseNightSpiral"]])
+    fields.append("constexpr UniverseIcon worldIcons[]="+cpp(islands)+";")
     maps = res.maps
     settings = res.table("propertysheets")["DefaultWorldMapProps"]
     speeds = [settings["ParallaxSpeedLayerForeground"+str(i)] for i in range(4,0,-1)]
@@ -694,6 +707,11 @@ def build(obb, dest):
             expanded.append((wi,name,num,WORLDS[wi],objs))
     raw=res.objects("lawnstrings-en-us")[0]["objdata"]["LocStringValues"]
     english=dict(zip(raw[::2],raw[1::2]))
+    def labels(key, items):
+        fields.append("constexpr const wchar_t* "+key+"[]={"+",".join("L"+cpp(item) for item in items)+"};")
+    labels("universeText",[english[k] for k in ("UNIVERSE_MAP_TITLE","UNIVERSE_DIFFICULTY","PREVIEW_BUTTON","REVIEW_BUTTON","WORLD_PREVIEW_CONTENTS")])
+    labels("worldIntro",[""]+[english["WORLD_PREVIEW_DESCRIPTION_"+w.upper()] for w in WORLDS[1:]])
+    labels("worldGate",["",""]+[english["WORLD_PREVIEW_"+w.upper()+"_UNLOCK_DESCRIPTION"] for w in WORLDS[2:]])
     titles = ["worldkey_"+w for w in WORLDS[2:]] + ["worldtrophy_modern","giftbox"]
     fields.append("const map<string,wstring> adventurePrizeNames={"+",".join(
         "{"+cpp(k)+",L"+cpp(english["AWARD_SCREEN_"+k.upper()+"_TITLE"])+"}" for k in titles)+"};")

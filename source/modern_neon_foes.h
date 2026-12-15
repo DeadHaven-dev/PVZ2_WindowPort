@@ -10,8 +10,8 @@ void neonCues(const Enemy& e,double before,double after){
     auto& id=e.b->id;
     auto play=[&](const auto& cues){
         auto key=e.key();string_view clip(key);clip.remove_prefix(id.size()+1);
-        double len=duration(key),t=fmod(max(0.,before),len),end=t+after-before;
-        for(auto& cue:cues)if(clip==cue.clip&&((t<=cue.time&&cue.time<end)||cue.time+len<end))audio.play(cue.event);
+        bool loop=!e.dead&&(e.action.empty()||e.action=="power");
+        playFoeCues(cues,clip,before,after,loop?duration(key):0);
     };
     if(id=="eighties_gargantuar")play(eighties_gargantuarCues);
     else if(id=="eighties_8bit")play(eighties_8bitCues);

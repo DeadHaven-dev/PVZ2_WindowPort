@@ -51,7 +51,7 @@ static LRESULT CALLBACK handler(HWND window,UINT msg,WPARAM key,LPARAM arg){
     case WM_KEYDOWN:
         if(!(arg&(1<<30)))g.keyDown(int(key));
         return 0;
-    case WM_CAPTURECHANGED:g.zoneHeld=-1;g.viewHeld=false;g.dragCol=-1;g.releasePower();g.draggingFood=false;g.dropMap(true);return 0;
+    case WM_CAPTURECHANGED:g.seedHeld=false;g.zoneHeld=-1;g.viewHeld=false;g.dragCol=-1;g.releasePower();g.draggingFood=false;g.dropMap(true);return 0;
     case WM_MOUSEMOVE:case WM_LBUTTONDOWN:case WM_LBUTTONUP:
         {
             float x=(GET_X_LPARAM(arg)-g.ox)/g.zoom,y=(GET_Y_LPARAM(arg)-g.oy)/g.zoom;
@@ -60,21 +60,22 @@ static LRESULT CALLBACK handler(HWND window,UINT msg,WPARAM key,LPARAM arg){
             g.mx=x;g.my=y;
         }
         if(msg==WM_LBUTTONDOWN){
-            if(g.page==Page::Chooser&&(g.pan==Game::Pan::Picking||g.pan==Game::Pan::Inspect)&&g.inside(1288,8,70,70)){
+            if(g.page==Page::Chooser&&(g.pan==Game::Pan::Picking||g.pan==Game::Pan::Inspect)&&g.inside(1286,90,70,70)){
                 g.viewHeld=true;g.audio.play("viewPress");SetCapture(window);
             }else if(g.page==Page::Zone&&g.zonePress())SetCapture(window);
-            else if(g.holdMap()||g.holdCell())SetCapture(window);
+            else if(g.holdSeeds()||g.holdMap()||g.holdCell())SetCapture(window);
             else if(g.page==Page::Play&&!g.story&&!g.inAssist()&&!g.foodOffer&&g.power.kind<0&&!g.cannonMode()&&!g.match&&g.overFood()){
                 if(g.pressFood())SetCapture(window);
             }else{
                 g.click();
                 if(g.power.held)SetCapture(window);
             }
-        }else if(g.zoneHeld>=0){if(msg==WM_LBUTTONUP)g.zoneRelease();}
+        }else if(g.seedHeld)g.slideSeeds(msg==WM_LBUTTONUP);
+        else if(g.zoneHeld>=0){if(msg==WM_LBUTTONUP)g.zoneRelease();}
         else if(g.viewHeld){
             if(msg==WM_LBUTTONUP){
                 g.viewHeld=false;
-                if(g.page==Page::Chooser&&g.inside(1288,8,70,70)&&(g.pan==Game::Pan::Picking||g.pan==Game::Pan::Inspect))g.viewStreet();
+                if(g.page==Page::Chooser&&g.inside(1286,90,70,70)&&(g.pan==Game::Pan::Picking||g.pan==Game::Pan::Inspect))g.viewStreet();
             }
         }else if(g.dragCol>=0)g.moveCell(msg==WM_LBUTTONUP);
         else if(g.power.held){
@@ -177,6 +178,36 @@ void testGame(Front& g,HWND window){
         auto& layers=g.audio.clips.at(cue).layers;
         expect(layers.size()==1&&g.audio.clips.at(layers.front()).takes.size()>=2,"Missing or duplicate voice layer");
     }
+    {
+        auto& a=g.audio;
+        auto saved=a.soundRng;
+        a.soundRng.seed(1363);
+        int vocal=0;
+        for(int n=0;n<10000;++n)vocal+=a.coffinVocal();
+        expect(vocal>=420&&vocal<=580,"Coffin voice probability");
+        if(a.engine){
+            auto before=a.voices.size();
+            for(int i=0;i<256;++i)a.play("Play_Zomb_Egypt_Pharaoh_Impact_Hit");
+            auto voice=a.coffin[7];
+            expect(voice&&a.voices.size()==before+5,"Coffin knock or voice overlap");
+            for(int i=0;i<256;++i)a.play("Play_Zomb_Egypt_Pharaoh_Impact_Hit");
+            for(int i=0;i<8;++i)a.play("Play_Zomb_Egypt_Pharaoh_Impact_Break");
+            expect(voice==a.coffin[7]&&a.voices.size()==before+8,"Coffin speech restarted or masked a break");
+            for(auto& slot:a.coffin)a.stopCue(slot);
+        }
+        log<<"Pharaoh vocal rolls "<<vocal<<"/10000. Rapid hits, one voice and separate breaks passed.\n";
+        a.soundRng=saved;
+    }
+    for(auto& [id,b]:breeds){
+        for(auto event:{b.idleCue,b.damageCue,b.ashCue,b.shockCue})
+            if(*event)expect(g.audio.clips.contains(event),"Unresolved zombie property sound");
+    }
+    for(auto clip:{"Play_Imp_Vox","Play_Captain_Parrot","Play_Parrot_WingFlap","Play_Seagull_DeathSquawk_VO",
+                   "Play_BarrelHit","Play_BarrelBreak","Play_CamelPanel_Break","Play_Swashbucklers_Swing",
+                   "Play_TombRaiser_Puke","Play_TombRaiser_Throw","Play_Zomb_Global_Nitro_Mvmt_Glow"})
+        expect(g.audio.clips.contains(clip),"Missing special zombie sound");
+    expect(g.audio.clips.at("Play_Imp_Vox").takes.size()==6&&
+           g.audio.clips.at("Play_Zomb_WildWest_Gargantuar_Mvmt_Attack_Throw").layers.size()==2,"Imp and giant layers");
     int pools=0,alternates=0;
     minstd_rand testAudio(13);
     for(auto& [key,clip]:g.audio.clips)if(!clip.takes.empty()){
@@ -218,10 +249,21 @@ void testGame(Front& g,HWND window){
     g.skippedTutorial=false;g.done.clear();
     g.done.insert(stages[5].id);
     g.escape();click(682,627);expect(g.page==Page::Worlds,"Existing world player");
-    g.done.clear();capture(g,"worlds");
-    click(850,714);expect(g.spread==1,"World paging");g.mx=524;g.my=331;capture(g,"worlds-middle");
-    g.turn(1);capture(g,"worlds-last");g.turn(-1);click(522,714);
-    click(525,300);expect(g.world==1&&g.page==Page::Days,"Egypt map");
+    g.done.clear();g.elapsed+=1;capture(g,"worlds");
+    g.mx=683;g.my=340;expect(g.holdMap(),"Island drag starts");g.mx-=280;g.moveMap();g.dropMap();
+    expect(g.world==2&&!g.mapHeld&&g.page==Page::Worlds,"Island drag release");
+    click(930,704);expect(g.world==3,"World paging");
+    click(683,704);expect(g.world==6,"World dots");g.elapsed+=1;capture(g,"worlds-middle");
+    click(683,624);expect(g.selector.preview==6,"World preview");capture(g,"worlds-detail");
+    g.escape();expect(g.page==Page::Worlds&&!g.selector.preview,"Dismiss world preview");
+    for(int id=1;id<=worldCount;id++){
+        expect(canEnterWorld(id,g.done)==(id==1),"Fresh garden world lock");
+        g.focusWorld(id);g.elapsed+=1;
+        g.keyDown('I');expect(g.selector.preview==id&&g.done.empty(),"Preview cannot unlock days");
+        g.escape();
+    }
+    click(848,704);expect(g.world==11,"Final world");g.elapsed+=1;capture(g,"worlds-last");
+    click(518,704);g.elapsed+=1;click(683,300);expect(g.world==1&&g.page==Page::Days,"Egypt map");
     capture(g,"islands");click(913,709);expect(g.focusDay==6,"Next day");
     click(681,700);g.playFocused();g.start(6);
     expect(g.page==Page::Days&&g.unlocked(5)&&!g.unlocked(6),"Locked Egypt day launched");
@@ -233,11 +275,13 @@ void testGame(Front& g,HWND window){
         if(itinerary[i].stage<0)break;
         expect(g.unlocked(i)&&!g.unlocked(i+1),"Adventure frontier");
         g.done.insert(itinerary[i].id);
-        expect(g.unlocked(i),"Cleared replay");
+        expect(g.unlocked(i)&&canEnterWorld(itinerary[i].wi,g.done),"Cleared replay");
+        if(i+1<int(std::size(itinerary))&&itinerary[i+1].wi!=itinerary[i].wi)
+            expect(canEnterWorld(itinerary[i+1].wi,g.done),"World portal unlock after boss");
     }
     log<<"Progression, replay and sparse saves passed through "<<g.done.size()<<" Adventure days.\n";
     g.done.clear();g.escape();
-    click(160,171);click(243,417);expect(g.page==Page::Play&&g.level==0,"Day selection");
+    click(1070,40);click(243,417);expect(g.page==Page::Play&&g.level==0,"Day selection");
     for(int i=0;i<120;i++)g.tick();
     click(61,109);
     g.mx=1195+(cx(0)-1195)*g.fieldZoom;g.my=672+(cy(2)-672)*g.fieldZoom;
@@ -435,7 +479,7 @@ void testGame(Front& g,HWND window){
                 for(int j=0;j<g.traySize();++j)g.pickSeed(g.available[j]);
                 auto team=g.deck;
                 if(s.id=="egypt2"){
-                    click(1316,43);step(90);expect(g.pan==Cam::Inspect&&g.crowd.size()==savedCrowd,"View street");
+                    click(1316,123);step(90);expect(g.pan==Cam::Inspect&&g.crowd.size()==savedCrowd,"View street");
                     capture(g,"street-view");g.keyDown(VK_TAB);step(90);
                     expect(g.pan==Cam::Picking&&team==g.deck,"Restored tray");
                 }
@@ -448,7 +492,7 @@ void testGame(Front& g,HWND window){
             expect(g.page==Page::Play&&g.pan==Cam::Off&&g.crowd.empty()&&!g.wave,"Camera handoff");
             ++visits;g.audio.gc();
         }
-        g.loadStage(6,true);click(550,651);
+        g.loadStage(6,true);click(260,40);
         expect(g.pan==Cam::Picking&&g.deck.empty(),"Click through to tray");
         for(int j=0;j<g.traySize();++j)g.pickSeed(g.available[j]);
         g.beginBattle();g.keyDown(VK_RETURN);
@@ -469,9 +513,8 @@ void testGame(Front& g,HWND window){
         if(g.inLesson())click(1170,709);
         if(g.stage().choose){
             expect(g.page==Page::Chooser&&g.deck.empty()&&g.selected==-1,"Automatic pick");
-            string cue=g.stage().world+"PreGame";
-            if(g.audio.clips.contains(cue)&&g.world!=8)expect(g.audio.music==cue,"Wrong seed selection music");
-            g.tick();click(550,651);expect(g.page==Page::Chooser&&g.age==0,"Started an empty tray");
+            expect(g.audio.music==g.preGameMusic(),"Wrong seed selection music");
+            g.tick();click(260,40);expect(g.page==Page::Chooser&&g.age==0,"Started an empty tray");
             click(g.seedX(1)+22,g.seedY(1)+24);click(g.seedX(0)+22,g.seedY(0)+24);
             click(76,g.slotY(0)+30);expect(g.deck==vector<int>{g.available[0]},"Remove tray slot");
             click(g.seedX(0)+22,g.seedY(0)+24);
@@ -480,7 +523,7 @@ void testGame(Front& g,HWND window){
             for(int j=g.traySize()-1;j>=0;--j){
                 click(g.seedX(j)+22,g.seedY(j)+24);expected.push_back(g.available[j]);
             }
-            click(550,651);
+            click(260,40);
             expect(g.deck==expected&&g.cooldown.size()==expected.size()&&g.selected==-1,"Plant order");
         }
         expect(g.page==Page::Play&&!g.story,"Enter battle");
@@ -705,7 +748,14 @@ void testGame(Front& g,HWND window){
         g.host.assist=false;g.host.wallet=bank;g.done=wins;g.rng=saved;
         log<<"Assist progression, gift, free and paid Plant Food, wallet failures, Power Flame and ground fire passed.\n";
     }
-    for(auto& line:conversations)expect(g.audio.clips.contains(line.voice),"Missing dialogue recording");
+    for(auto& line:conversations){
+        expect(g.audio.clips.contains(line.voice),"Missing dialogue recording");
+        if(line.speaker!=2){
+            DWRITE_TEXT_METRICS m{};
+            check(g.speechLayout(line.words,line.speaker==1)->GetMetrics(&m));
+            expect(m.height<=156.1f&&m.width<=331.1f,"Story text overflows");
+        }
+    }
     expect(g.audio.clips.at("Play_VO_CrazyDave_Emote_Shout").takes.size()==2,"Dave Shout variation");
     {
         auto saved=g.rng;
@@ -731,8 +781,8 @@ void testGame(Front& g,HWND window){
         expect(!g.story&&g.page==Page::Play&&g.level==8&&g.age<0,"Retry repeated the intro");
         g.pinatas.clear();
         g.finish(true);awaitReward();
-        expect(g.showingPrize&&g.pinatas.at("egypt4").coins==5000&&g.packetCount("iceburg")==10&&
-               g.packetCount("peashooter")==10&&g.packetCount("cherry_bomb")==5,"Egypt Day 4 prize");
+        expect(g.showingPrize&&g.pinatas.at("egypt4").coins==5000&&g.pinatas.at("egypt4").packets.empty()&&
+               stampSets[0].owned(g.pinatas)==1&&!g.pinatas.at("egypt4").setBonus,"Egypt Day 4 prize");
         capture(g,"egypt4-pinata");click(680,420);
         for(int i=0;i<180;++i){
             g.tick();
@@ -742,11 +792,11 @@ void testGame(Front& g,HWND window){
         click(680,650);
         expect(g.page==Page::Days&&g.focusDay==9,"Day 4 map handoff");
         click(1140,704);
-        expect(g.packetPage==0&&g.collection.size()==3,"Map packet inventory");
+        expect(g.packetPage==0&&g.lastPacketPage()==11,"World stamps");
         capture(g,"egypt4-collection");g.escape();
         expect(g.page==Page::Days&&g.packetPage<0,"Packet inventory exit");
         playStage(8);g.finish(true);
-        expect(!g.showingPrize&&g.packetCount("iceburg")==10,"Replay duplicated a pinata");
+        expect(!g.showingPrize&&stampSets[0].owned(g.pinatas)==1,"Replay duplicated a pinata");
         playStage(7);g.finish(true);
         expect(!g.story&&!g.firstClear&&g.advanceDay(),"Forced replay link");
         g.done.insert("egypt5");g.done.insert("egypt6");
@@ -969,7 +1019,7 @@ void testGame(Front& g,HWND window){
             capture(g,"egypt1-warning");
             // A missing private family silently substitutes a much wider system face.
             DWRITE_TEXT_METRICS metrics{};
-            check(g.layouts.at(Paint::Caption{-34,W,144.f,waveAdvice[0]})->GetMetrics(&metrics));
+            check(g.layouts.at(Paint::Caption{-34,W,144.f,waveAdvice[0],false})->GetMetrics(&metrics));
             expect(metrics.width>640&&metrics.width<710,"Wrong warning font");
             for(int j=60;j<299;++j)g.tick();
             expect(g.wave==4&&g.enemies.empty(),"Early flag wave");
@@ -1870,7 +1920,21 @@ void testGame(Front& g,HWND window){
                 }
                 expect(g.shots.size()==5&&g.plants.empty(),"Bowling cards must launch projectiles");
                 for(int n=0;n<18;n++)g.tick();
-                capture(g,"beach-bowling");playStage(index);
+                capture(g,"beach-bowling");
+                g.deck.clear();g.cooldown.clear();g.beltPositions.clear();
+                for(int j=0;j<5;++j){
+                    int k=79+j;
+                    g.deliverPacket(k);
+                    g.beltPositions[j]=g.beltStart+g.beltStep*j;
+                    auto& a=packetArt.at("seed"+seeds[k].id);
+                    auto& tile=g.tiles[g.images.at("seed"+seeds[k].id)];
+                    expect(a.x+tile.w*.25f==59.5f&&a.y+tile.h*.25f==37.5f,"Bowling packet centering");
+                    g.mx=64;g.my=g.packetY(j)+g.beltStep*.5f;
+                    expect(g.packetAt()==j,"Bowling conveyor hit test");
+                }
+                g.mx=g.my=-1;capture(g,"beach-packets");
+                log<<"Five Bowling Bulb packet centers and conveyor hit targets passed.\n";
+                playStage(index);
             }
             if(stage.day==5||stage.day==16||stage.day==18||stage.day==26){
                 int drops=0;for(auto& w:stage.waves)drops+=w.food;
@@ -1966,7 +2030,38 @@ void testGame(Front& g,HWND window){
                 expect(g.page==Page::Chooser,"Map to plant selection");
                 g.mx=-1;g.my=-1;capture(g,"choose-"+g.stage().world);
                 click(g.seedX(1)+50,g.seedY(1)+36);click(g.seedX(4)+45,g.seedY(4)+36);
-                if(g.world==1)capture(g,"choose-order");
+                if(g.world==1){
+                    capture(g,"choose-order");
+                    auto saved=g.available;
+                    g.available.clear();
+                    set<string> frames;
+                    for(int k=0;k<std::size(seeds);++k){
+                        auto& info=packetArt.at("seed"+seeds[k].id);
+                        expect(g.images.contains(info.frame),"Missing original seed packet frame");
+                        frames.insert(info.frame);
+                        g.available.push_back(k);
+                        g.showSeed(k);
+                        float x=g.seedX(k),y=g.seedY(k);
+                        expect(x>=158&&x+119<=836&&y>=344&&y+75<=738,"Seed packet outside chooser");
+                        g.mx=x+59;g.my=y+37;
+                        expect(g.hoveredSeed()==k,"Overlapping packet targets");
+                    }
+                    g.turn(-100);expect(g.seedScroll==0,"Seed scroll top");
+                    g.mx=211;g.my=512;expect(g.holdSeeds(),"Chooser drag start");
+                    g.my-=88;g.slideSeeds(true);
+                    expect(g.seedScroll==88&&g.deck.size()==2,"Dragging picked a packet");
+                    g.keyDown(VK_NEXT);expect(g.seedScroll==440,"Page down");
+                    g.keyDown('1');expect(g.seedScroll==0&&g.seedFocus==0,"Reveal keyboard selection");
+                    g.pickSeed(0);g.seedFocus=-1;
+                    g.turn(5);
+                    expect(frames.size()==13&&packetArt.at("seedspikeweed").y==28&&
+                           packetArt.at("seedgravebuster").y==-2,"Home world or trimmed packet placement");
+                    g.mx=g.my=-1;capture(g,"seed-frames");
+                    g.deck.push_back(33);expect(packetArt.at("seed"+seeds[33].id).premium,"Premium packet");
+                    capture(g,"seed-chosen-premium");g.deck.pop_back();
+                    log<<g.available.size()<<" packets, 11 home worlds, starter and premium frames, chooser bounds and pointer positions passed.\n";
+                    g.available=saved;g.seedScroll=0;
+                }
                 g.escape();expect(g.page==Page::Days&&g.focusDay==stageDay[index],"Chooser back");
             }
             playStage(index);g.age=1;
@@ -2192,6 +2287,19 @@ void testGame(Front& g,HWND window){
     expect(g.sun==g.stage().sun&&g.foodSlots==3&&g.traySize()==7&&g.plants.empty()&&!g.food,"Replayed Egypt opening with bonuses off");
     g.sun=100;g.deck={0};g.cooldown={0};g.choose(0);g.use(2,2);g.selected=-2;g.use(2,2);
     expect(!g.sun,"Disabled shovel bonus");
+    g.cooldown={2*dt};g.sun=100;
+    click(g.packetX()+35,g.packetY(0)+31);
+    expect(g.selected==0&&!g.canPlant(3,2),"Cannot preselect recharging packet");
+    lawn(cx(3),cy(2));g.tick();
+    expect(g.selected==0&&!g.at(3,2)&&g.sun==100&&g.cooldown[0]>0,"Early click spent or deselected packet");
+    g.keyDown('1');expect(g.selected==-1,"Recharge selection cancel");
+    g.keyDown('1');expect(g.selected==0,"Hotkey preselection");
+    g.tick();
+    expect(g.canPlant(3,2)&&!g.at(3,2),"Recharge did not arm or planted automatically");
+    lawn(cx(3),cy(2));
+    expect(g.at(3,2)&&!g.sun&&g.selected==-1&&g.cooldown[0]>0,"Ready packet failed to plant");
+    g.keyDown('1');expect(g.selected==-1,"Unaffordable preselection");
+    log<<"Mouse and keyboard packet preselection, cooldown, cancel and cost passed.\n";
     g.host.gardenUpgrades=true;
     log<<"Action-specific leaves, Pirate lane rules, earned packets and optional garden upgrades passed.\n";
     playStage(5);g.age=1;
@@ -2347,6 +2455,28 @@ void testGame(Front& g,HWND window){
             g.plants.clear();g.graves.clear();g.enemies.clear();g.drops.clear();
         };
         auto step=[&](int n){while(n--)g.tick();};
+        reset();g.spawn("egypt_imp",2,cx(7),1);g.zombieSounds();
+        expect(!g.impWait,"Imp heard before spawn");
+        g.enemies.front().delay=0;g.enemies.front().food=true;g.zombieSounds();
+        expect(g.impWait>=1&&g.impWait<=12&&g.glowing,"Imp voice or Plant Food loop");
+        g.enemies.clear();g.zombieSounds();
+        expect(!g.impWait&&!g.glowing&&!g.audio.imp&&!g.audio.glow,"Orphaned zombie audio");
+        for(auto id:{"future_jetpack","future_jetpack_disco"}){
+            reset();g.plant(6,2,2);g.spawn(id,2,cx(6)+10);
+            auto& e=g.enemies.back();e.origin=6;e.perform("");
+            int seen=0;
+            for(int i=0;i<540;++i){
+                step(1);
+                if(e.action=="fly_up")seen|=1;
+                if(e.action=="up_idle")seen|=2;
+                if(e.action=="fly_down")seen|=4;
+            }
+            expect(seen==7&&g.at(6,2)&&g.at(6,2)->hp==seeds[2].hp,"Jetpack flight over Wall-nut");
+            reset();g.plant(6,2,27);g.spawn(id,2,cx(6)+10);
+            g.enemies.back().origin=6;g.enemies.back().perform("");step(30);
+            expect(g.enemies.back().eating&&g.at(6,2)->hp<seeds[27].hp,"Tall-nut failed to stop Jetpack");
+        }
+        log<<"Special zombie ambient channels and both Jetpack flights passed.\n";
         for(auto id:{"egypt_gargantuar","pirate_gargantuar"}){
             reset();g.plant(5,2,2);g.spawn(id,2,cx(5)+30);
             auto rule=g.enemies.front().earlyGiant();
@@ -2400,10 +2530,55 @@ void testGame(Front& g,HWND window){
         expect(g.drops.size()==7&&!g.drops.front().claimant&&g.drops.back().bomb,"Interrupted theft duplicated a drop");
         step(30);expect(g.bankSuns.empty(),"Stale sun collection");
         log<<"Ra red transition, three pulls, staff tracking, freeze, cap, competing casters, click and refund passed.\n";
-        egyptBoard();g.graves.push_back({4,2});g.plant(4,2,11);
-        step(30);capture(g,"grave-start");
-        step(int(round(graveEatTime*60))-54);capture(g,"grave-chew");
-        step(26);expect(!g.stone(4,2)&&!g.at(4,2),"Grave Buster finish");
+        expect(g.lookup("gravebuster/attack1")->loop&&graveEatTime==4,"Grave Buster chew track");
+        for(int area:{1,7,11}){
+            auto level=find_if(begin(stages),end(stages),[&](auto& s){return s.wi==area&&s.day==1;});
+            expect(level!=end(stages),"Grave test lawn");
+            if(area==1)egyptBoard();
+            else playStage(int(level-stages));
+            g.age=1;g.waveTimer=g.sunTimer=120;
+            g.plants.clear();g.graves.clear();g.enemies.clear();g.drops.clear();
+            g.graves.push_back({4,2,graveHP,0,0,3});
+            expect(!g.openTile(4,2,11),"Grave Buster allowed on timed spawner");g.graves.clear();
+            for(int kind=0;kind<=(area==7?2:0);++kind){
+                g.graves.push_back({4+kind,2,area==7?double(darkGraveHP):graveHP,0,0,kind});
+                g.plant(4+kind,2,11);
+            }
+            string prefix=area==1?"grave":area==7?"grave-night":"grave-modern";
+            step(30);capture(g,prefix+"-start");
+            step(31);if(area==1)capture(g,"grave-first-bite");
+            step(119);
+            expect(g.at(4,2)&&g.at(4,2)->anim=="attack1"&&abs(g.at(4,2)->time-2)<1e-6,"Grave Buster halfway");
+            capture(g,prefix+"-chew");
+            step(90);if(area==1)capture(g,"grave-deep");
+            step(29);expect(g.stone(4,2)&&g.at(4,2),"Grave Buster ended early");
+            capture(g,prefix+"-sink");
+            step(1);expect(!g.stone(4,2)&&!g.at(4,2),"Grave Buster finish");
+            if(area==1){step(3);capture(g,"grave-soil");step(24);capture(g,"grave-fade");}
+            if(area==7){
+                g.drops.clear();
+                for(int r:{1,2}){
+                    g.graves.push_back({4,r,double(darkGraveHP),0,0,r});
+                    g.plant(4,r,11);
+                    expect(!g.openTile(4,r,11)&&!g.openTile(4,r,0),"Occupied grave allowed a second plant");
+                }
+                step(61);
+                for(int r:{1,2})g.spawn("dark",r,cx(4)+20*cw/64);
+                step(179);
+                expect(seeds[11].hp==300&&g.at(4,2)&&abs(g.at(4,2)->hp-100*dt)<1e-6,"Grave Buster bite rate");
+                step(1);g.enemies.clear();step(61);
+                expect(g.drops.empty(),"Interrupted Grave Buster paid out early");
+                for(int r:{1,2}){
+                    auto grave=g.stone(4,r);
+                    expect(!g.at(4,r)&&grave&&grave->hp==darkGraveHP&&grave->kind==r&&!grave->eaten&&
+                           g.openTile(4,r,11)&&!g.openTile(4,r,0),"Interrupted Grave Buster lost its grave");
+                    g.plant(4,r,11);
+                }
+                step(300);
+                expect(g.graves.empty()&&g.drops.size()==3&&count_if(g.drops.begin(),g.drops.end(),
+                    [](auto& d){return !d.value;})==1,"Retry should yield two suns and one Plant Food");
+            }
+        }
         g.loadStage(18,true);
         expect(g.stage().id=="egypt14","Camel day");
         for(int j=0;j<g.traySize();++j)g.pickSeed(g.available[j]);
@@ -2418,6 +2593,20 @@ void testGame(Front& g,HWND window){
         expect(g.enemies[0].action=="break_power"&&g.enemies[0].rate>rate,"Pharaoh armor break");
         step(12);capture(g,"pharaoh-break");step(75);capture(g,"pharaoh-emerge");
         step(35);expect(g.enemies[0].key()=="pharaoh/walk_norm","Pharaoh still in shell");
+        egyptBoard();g.plant(3,2,9);g.spawn("explorer",2,cx(3)+105);
+        for(int i=0;i<360&&!g.enemies[0].freeze;++i)step(1);
+        expect(g.enemies[0].freeze>9.9&&g.enemies[0].gear()==0&&g.at(3,2),"Explorer burned Iceberg before it could freeze him");
+        step(12);capture(g,"explorer-frozen");
+        step(600);
+        expect(!g.at(3,2)&&g.enemies[0].freeze<=0&&g.enemies[0].gear()==0,"Explorer relit or Iceberg persisted after thaw");
+        g.plant(3,2,2);step(65);
+        expect(g.at(3,2)&&g.at(3,2)->hp<seeds[2].hp,"Extinguished Explorer failed to bite");
+        egyptBoard();g.plant(3,2,9);g.spawn("explorer",2,cx(3)+80);g.spawn("explorer",1,cx(6));
+        g.feed(g.plants[0]);step(45);
+        for(auto& e:g.enemies)expect(e.doused&&e.freeze>14,"Powered Iceberg missed an Explorer");
+        egyptBoard();g.spawn("explorer",2,cx(3)+74);g.plant(3,2,2);step(5);
+        expect(!g.at(3,2)&&!g.enemies[0].doused,"Lit Explorer failed to burn Wall-nut");
+        log<<"Explorer torch, Iceberg contact, Plant Food, thaw and bite passed.\n";
         reset();g.spawn("explorer",2,cx(3)+32);g.plant(3,2,2);
         g.enemies[0].freeze=dt;step(20);
         expect(g.enemies[0].doused&&abs(g.plants[0].hp-seeds[2].hp+19*dt*100)<1e-6,"Doused Explorer torch");
@@ -2773,7 +2962,7 @@ void testGame(Front& g,HWND window){
     log<<"Scheduler wake delay p95 "<<wakeDelays[wakeDelays.size()*95/100]<<" ms, max "<<wakeDelays.back()
        <<" ms, missed update + draw deadlines including wake delay "<<deadlineMisses<<"/"<<wakeDelays.size()<<"\n";
     {
-        expect(pinataDays.size()==73&&pinataRules.size()==14&&pinataNames.size()==94,"Reward data");
+        expect(pinataDays.size()==73&&std::size(stampSets)==12&&pinataNames.size()==94,"Reward data");
         for(auto& [id,name]:pinataNames)expect(!name.empty()&&g.images.contains("seed"+id),"Missing packet");
         for(auto& s:stages){
             bool pinata=s.reward.starts_with("pinata_");
@@ -2781,21 +2970,34 @@ void testGame(Front& g,HWND window){
             if(pinata)for(auto cut:{"/idle","/explode","/idle_pile","/tap_pile"})
                 expect(g.lookup(s.reward+cut)!=nullptr,"Missing pinata animation");
         }
-        for(auto& rule:pinataRules){
-            auto p=g.drawPrize(rule);
-            expect(p.coins==rule.coins&&p.packets.size()==rule.draws+rule.bonus,"Prize slots");
-            set<string> seen;
-            for(int i=0;i<int(p.packets.size());++i){
-                auto& [id,n]=p.packets[i];
-                auto& pool=i==rule.draws?pinataBonus:rule.packets;
-                expect(any_of(pool.begin(),pool.end(),[&](auto& r){return r.id==id&&n>=r.low&&n<=r.high;}),"Prize bounds");
-                if(i<rule.draws)expect(seen.insert(id).second,"Duplicate draw");
+        PrizeBook receipts;
+        Clears wins,plants;
+        int credit=0;
+        for(auto& album:stampSets){
+            expect(album.members.size()>=2&&album.members.size()<=10,"Stamp set size");
+            for(auto& m:album.members){
+                expect(stampSet(m.day)==&album&&pinataDays.contains(m.day)&&pinataDays.at(m.day)>0,"Stamp day");
+                expect(plants.insert(m.plant).second&&pinataNames.contains(m.plant),"Stamp portrait");
+                expect(any_of(begin(stages),end(stages),[&](auto& s){return s.id==m.day&&s.wi==album.world;}),"Stamp world");
+                wins.insert(m.day);
+                receipts.emplace(m.day,PinataPrize{pinataDays.at(m.day)});
+                credit+=payStampSets(receipts,m.day);
             }
+            expect(album.owned(receipts)==int(album.members.size())&&!payStampSets(receipts),"Stamp set paid twice");
         }
-        g.world=1;g.go(Page::Days);
+        expect(wins.size()==pinataDays.size()&&plants.size()==74&&credit==7400,"Stamp coverage");
+        PrizeBook reloaded;
+        istringstream stream(prizesText(receipts));
+        for(string line;getline(stream,line);)readPrize(line,wins,reloaded);
+        expect(reloaded==receipts&&!payStampSets(reloaded),"Stamp persistence");
+        PrizeBook legacy;
+        for(auto& id:wins)readPrize("PVZ2-P1 "+id+" 100 peashooter 5",wins,legacy);
+        expect(payStampSets(legacy)==credit&&!payStampSets(legacy)&&!legacy.at("egypt4").packets.empty(),"Legacy stamp credit");
+        g.pinatas.clear();g.world=1;g.go(Page::Days);
         g.showCollection();g.turn(1);
-        expect(g.packetPage==1,"Collection paging");capture(g,"packet-collection");g.escape();
-        log<<"73 first-clear pinatas, 14 slot layouts, 94 packet portraits, 11 animated world prizes and collection passed.\n";
+        expect(g.packetPage==1,"Collection paging");capture(g,"packet-collection");
+        g.pinatas=receipts;g.packetPage=4;capture(g,"stamp-collection");g.escape();g.pinatas.clear();
+        log<<"73 first-clear pinatas, 74 stamps in 12 sets, 7400 bonus coins, reload and legacy rewards passed.\n";
     }
     #include "modern_conveyor_checks.h"
     #include "modern_play_checks.h"

@@ -1,9 +1,7 @@
-// Included in Game. Every timed action follows its 13.6.3 PAM and simulation clock.
 void darkCues(const Enemy& e,double before,double after){
     auto play=[&](const auto& cues){
         auto key=e.key();string_view clip(key);clip.remove_prefix(e.b->id.size()+1);
-        double len=duration(key),t=fmod(max(0.,before),len),end=t+after-before;
-        for(auto& cue:cues)if(clip==cue.clip&&((t<=cue.time&&cue.time<end)||cue.time+len<end))audio.play(cue.event);
+        playFoeCues(cues,clip,before,after,!e.dead&&e.action.empty()?duration(key):0);
     };
     auto& id=e.b->id;
     if(id=="dark_king")play(dark_kingCues);

@@ -32,13 +32,13 @@ if(PVZ_MODERN)
   add_custom_command(OUTPUT "${pack}/campaign.h" "${pack}/levels.tsv"
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/modern_levels.py" "${PVZ_OBB}" "${pack}"
     DEPENDS modern_levels.py modern_zone.py modern_zone_events.py modern_zone_land.py modern_lost.py modern_lost_plants.py modern_lost_foes.py modern_future_plants.py modern_future_foes.py modern_dark.py modern_dark_plants.py modern_dark_foes.py modern_neon.py modern_neon_plants.py modern_neon_foes.py modern_jurassic.py modern_jurassic_plants.py modern_jurassic_foes.py modern_beach.py modern_beach_plants.py modern_beach_foes.py modern_today_foes.py modern_today_plants.py modern_art.py modern_ice_plants.py modern_ice_foes.py import_assets.py egypt.py "${PVZ_OBB}" VERBATIM)
-  add_custom_command(OUTPUT "${pack}/garden.ttf" "${pack}/terror.ttf" "${pack}/art.pak" "${pack}/pvz2.ico" "${pack}/title.png" ${islands}
+  add_custom_command(OUTPUT "${pack}/garden.ttf" "${pack}/terror.ttf" "${pack}/brianne.ttf" "${pack}/pico.ttf" "${pack}/art.pak" "${pack}/pvz2.ico" "${pack}/title.png" ${islands}
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/modern_art.py" "${PVZ_APK}" "${PVZ_OBB}" "${pack}" ${plate}
     DEPENDS modern_art.py modern_lost_plants.py modern_lost_foes.py modern_future_plants.py modern_future_foes.py modern_dark.py modern_dark_plants.py modern_dark_foes.py modern_neon.py modern_neon_plants.py modern_neon_foes.py modern_jurassic.py modern_jurassic_plants.py modern_jurassic_foes.py modern_beach.py modern_beach_plants.py modern_beach_foes.py modern_today_foes.py modern_today_plants.py modern_ice_plants.py modern_ice_foes.py import_assets.py animation.py egypt.py "${PVZ_APK}" "${PVZ_OBB}" VERBATIM)
   add_custom_command(OUTPUT "${pack}/audio.tsv" "${pack}/title.wav"
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/modern_audio.py" "${PVZ_OBB}" "${pack}" "${VGMSTREAM_CLI}"
     DEPENDS modern_audio.py soundbank.py import_assets.py "${PVZ_OBB}" VERBATIM)
-  add_custom_target(import_modern DEPENDS "${pack}/campaign.h" "${pack}/garden.ttf" "${pack}/terror.ttf" "${pack}/art.pak" "${pack}/audio.tsv" ${islands})
+  add_custom_target(import_modern DEPENDS "${pack}/campaign.h" "${pack}/garden.ttf" "${pack}/terror.ttf" "${pack}/brianne.ttf" "${pack}/pico.ttf" "${pack}/art.pak" "${pack}/audio.tsv" ${islands})
   file(WRITE "${CMAKE_BINARY_DIR}/modern.rc" "1 ICON \"${pack}/pvz2.ico\"\n")
   if(PVZ_PORT_CACHE)
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/opening.rc" CONTENT "${joined_rc}")

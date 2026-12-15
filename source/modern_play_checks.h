@@ -5,8 +5,7 @@
     g.done.clear();g.pinatas.clear();g.host.wallet={};g.quickEntry=false;
     g.rng.seed(410);g.attackRng.seed(411);g.sceneryRng.seed(412);g.visualRng.seed(413);g.audio.soundRng.seed(414);
     g.go(Page::Worlds);
-    for(int i=0;i<3&&g.spread>0;++i)click(520,714);
-    click(525,300);
+    g.keyDown(VK_HOME);g.elapsed+=1;click(683,300);
     int retries=0;
     for(int day=1;day<=25;++day){
         if(g.page==Page::Days)g.keyDown(VK_RETURN);
@@ -79,9 +78,13 @@
                 continue;
             }
             if(day==24&&g.planning){
-                int c=planted/5;
-                if(c>=4||g.sun<50){click(680,47);continue;}
-                if(!place(c==3?2:c?5:4,c==3?4:c,planted%5))click(680,47);
+                // Keep the formation intact when a grave blocks the intended square.
+                constexpr int order[]={4,5,5,2};
+                int col=planted/5;
+                bool made=false;
+                if(col<std::size(order))for(int c=col;c<9&&!made;++c)
+                    made=place(order[col],c,planted%5);
+                if(!made)click(680,47);
                 continue;
             }
             if(g.planning){

@@ -35,7 +35,7 @@ from import_assets import ResourceBundle, ManifestReader
 WORLDS = "tutorial egypt pirate cowboy iceage lostcity future dark eighties dino beach modern".split()
 PLANTS = "peashooter sunflower wallnut potatomine cabbagepult bloomerang kernelpult repeater bonkchoy iceburg snapdragon gravebuster spikeweed sunshroom primalpeashooter lilypad twinsunflower melonpult springbean threepeater coconutcannon cherry_bomb splitpea chilibean peapod lightningreed wintermelon tallnut".split()
 BASE = "tutorial mummy pirate cowboy iceage lostcity future dark eighties dino beach tutorial".split()
-SPECIAL = "ra swashbuckler explorer future_jetpack seagull camel_segment tomb_raiser egypt_gargantuar egypt_imp barrelroller pirate_captain pirate_captain_parrot pharaoh pirate_gargantuar cannon pirate_imp".split()
+SPECIAL = "ra swashbuckler explorer seagull camel_segment tomb_raiser egypt_gargantuar egypt_imp barrelroller pirate_captain pirate_captain_parrot pharaoh pirate_gargantuar cannon pirate_imp".split()
 SPECIAL.extend(("prospector","poncho","piano"))
 SPECIAL.extend(("cowboy_gargantuar","west_bullrider","chicken_farmer","chicken","west_bull"))
 PLANTS.extend(ICE_PLANTS)
@@ -62,8 +62,11 @@ SPECIAL.extend(TODAY_FOES)
 # image rectangle. Raw 768-pixel slices (HUD bank, shadow, butter) and the
 # large board / map backdrops keep their native coordinates and page budget.
 HD_SPRITES = ("IMAGE_PLANT_", "IMAGE_ZOMBIE_", "IMAGE_EFFECTS_", "IMAGE_MOWERS_",
-              "IMAGE_CRAZYDAVE_", "IMAGE_WINNIE_", "IMAGE_NPC_", "IMAGE_GRAVESTONES_",
+              "IMAGE_CRAZYDAVE_", "IMAGE_WINNIE_", "IMAGE_STORE_SPEECHBUBBLE2", "IMAGE_NPC_", "IMAGE_GRAVESTONES_",
               "IMAGE_MINIGAME_", "IMAGE_UI_PACKETS_", "IMAGE_UI_DANGERROOM_", "IMAGE_DANGERROOM_",
+              "IMAGE_UI_UNIVERSE_", "IMAGE_SPACE_SPIRAL_", "IMAGE_CREDITS_SPACE_DEBRIS_",
+              "IMAGE_UI_GENERIC_JALAPENO_DIFFICULTY_", "IMAGE_UI_GENERIC_NAVDOT",
+              "IMAGE_UI_MAINMENU_MM_ARROW_RIGHT", "IMAGE_UI_MAINMENU_RADIAL_GLOW_BLUE",
               "IMAGE_NOTES_", "IMAGE_WORLDKEY_", "IMAGE_ENDLEVEL_", "IMAGE_WORLDMAP_COMMON_UPGRADE_")
 
 
@@ -157,7 +160,7 @@ class Pack:
     def image(self, name, src, picture=None):
         self.ids[name] = self.tile(src,picture=picture)[0]
 
-    def rig(self, tag, key, labels, height, scene=False, centered=False):
+    def rig(self, tag, key, labels, height, scene=False, centered=False, origin=None):
         group, name = self.art.pams[key]
         a = Animation(self.art.bundle.file(group,name))
         if not a.main[1] and len(a.main[2])==1:a.main[1]["idle"]=0
@@ -279,6 +282,10 @@ class Pack:
                         continue
                     yield tile,slots.setdefault(identity,len(slots)+1) if scene else armor,alpha,x,w,h,tw,th
         ref = (220,272,.64) if tag=="tutorial_gargantuar" else None  # Anchor at the soles, ignoring pole padding.
+        if origin is not None:
+            # NPCDataSheet offsets are in 600-high UI units. Keep the PAM
+            # origin for every pose, including the offscreen entrance frames.
+            ref = (int(origin["mX"]*1.28)/.64, int(origin["mY"]*1.28)/.64, .64)
         if tag.startswith("pinata_"):
             # Anchor all four clips to the idle art, including the pile and confetti.
             labels="idle explode idle_pile tap_pile"
@@ -406,11 +413,30 @@ def reward_keys(pack):
         pack.image("rewarddangerroom_"+world,"IMAGE_UI_HUD_WORLDMAP_WORLDKEY")
 
 
+def universe_art(pack):
+    # The opening screen reads only this prefix of the track table. Keep both
+    # rigs on the same 390-unit canvas so opening or closing cannot shift them.
+    pack.rig("ring","POPANIM_UI_UNIVERSE_UNIVERSE_PORTAL","open idle close unlock",0,centered=True)
+    pack.rig("worldLock","POPANIM_UI_UNIVERSE_WORLD_LOCK","idle open",0,centered=True)
+    if len(pack.tracks)!=6:
+        raise ValueError("Missing World Select portal or lock animation")
+    for name,src in dict(skyDust="SPACE_SPIRAL_SPACE_DUST",skySpiral="SPACE_SPIRAL_SPACE_SPIRAL",
+                         skyRadial="SPACE_SPIRAL_RADIAL_SPACE_GRADIENT",
+                         skySecondary="SPACE_SPIRAL_SECONDARY_SPACE_GRADIENT",
+                         skyClock="CREDITS_SPACE_DEBRIS_CLOCK",skyHourglass="CREDITS_SPACE_DEBRIS_HOURGLASS",
+                         skyPyramid="CREDITS_SPACE_DEBRIS_PYRAMID",
+                         skyTwinkle="EFFECTS_PRIZE_TWINKLE_PRIZE_TWINKLE_18X18",
+                         pepper="UI_GENERIC_JALAPENO_DIFFICULTY_ICON",
+                         pepperBg="UI_GENERIC_JALAPENO_DIFFICULTY_ICON_BG").items():
+        pack.image(name,"IMAGE_"+src)
+
+
 def graphics(apk, obb, dest, campaign=None):
     dest.mkdir(exist_ok=True,parents=True)
     art = Assets(ResourceBundle(obb))
     # Windows may still have an identical font mapped after the game exits.
-    for name,source in (("garden","FBUSV8C5EI"),("terror","HOUSE OF TERROR")):
+    for name,source in (("garden","FBUSV8C5EI"),("terror","HOUSE OF TERROR"),
+                        ("brianne","BRIANNETOD"),("pico","PICO12__")):
         font=dest/(name+".ttf")
         font_data=art.bundle.file("LoadingFonts","PRIMEFONTS\\"+source+".TTF")
         if font.exists() and font.read_bytes()==font_data:
@@ -425,6 +451,7 @@ def graphics(apk, obb, dest, campaign=None):
     with (dest/"art.tmp").open("wb") as out:
         out.write(b"PVZ1363A")
         pack = Pack(art,out)
+        universe_art(pack)
         clips = {}
         for _,_,flight,impact in first_projectiles(art):
             for path in (flight,impact):
@@ -531,8 +558,10 @@ def graphics(apk, obb, dest, campaign=None):
                                ("icePower","T_SPLAT_SNOW_PEA","animation animation2 animation3")):
             pack.rig(tag,"POPANIM_EFFECTS_"+key,labels,0,centered=True)
         talk="anim_idle anim_enter anim_smalltalk anim_mediumtalk anim_blahblah anim_leave"
-        pack.rig("narrDave","POPANIM_CRAZYDAVE_CRAZYDAVE",talk+" anim_crazyblahblah",390)
-        pack.rig("narrPenny","POPANIM_WINNIE_WINNIE",talk,295)
+        npcs=art.table("npcs")
+        for tag,name,labels in (("narrDave","CrazyDave",talk+" anim_crazyblahblah"),("narrPenny","Winnie",talk)):
+            actor=npcs[name]
+            pack.rig(tag,actor["PopAnim"],labels,0,origin=actor["ArtCornerPosition"])
         pack.rig("narrZomboss","POPANIM_NPC_NARRATIONICONS_ZOMBOSS","anim_idle anim_enter anim_leave",215)
         pack.image("narrBubble","IMAGE_STORE_SPEECHBUBBLE2")
         pack.image("opening","opening",banner)
@@ -606,7 +635,6 @@ def graphics(apk, obb, dest, campaign=None):
             ("giant","WORLDMAP_LEVEL_NODE_GARGANTUAR","unlocked unlocked_animation locked_idle locked_animation finished"),
             ("gift","WORLDMAP_GIFTBOX_WORLD_MAP","idle open_idle"),
             ("hologram","WORLDMAP_ZOMBOSS_NODE_HOLOGRAM","open idle idle2 idle3 idle4 laugh"),
-            ("ring","UI_UNIVERSE_UNIVERSE_PORTAL","idle"),
             ("iceFront","EFFECTS_FROSTBITE_ICE_BLOCK_PLANT","freeze_idle freeze_start"),
             ("iceBack","EFFECTS_FROSTBITE_ICE_BLOCK_PLANT_BEHIND","idle"),
             ("iceEnemy","EFFECTS_FROSTBITE_ICE_BLOCK_ZOMBIE","idle"),
@@ -660,6 +688,13 @@ def graphics(apk, obb, dest, campaign=None):
         pack.rig("connect","POPANIM_EFFECTS_LINKTILE_CONNECT","connect_on connectl_idle connect_off",0,centered=True)
         pack.rig("bombSun","POPANIM_EFFECTS_SUN_BOMB","animation animation2 animation3 transition attack normalSunIdle",0,centered=True)
         pack.rig("bombBeam","POPANIM_EFFECTS_SUN_BOMB_BEAM","animation animation2 animation3",0,centered=True)
+        # HomeWorld is a property of the seed, independent of the lawn it is on.
+        for world in WORLDS[1:]:
+            tag="MODERNDAY" if world=="modern" else world.upper()
+            pack.image("frame"+world,"IMAGE_UI_PACKETS_"+tag)
+        pack.image("premium","IMAGE_UI_PACKETS_READY_PREMIUM")
+        pack.image("chosenPremium","IMAGE_UI_PACKETS_SELECTED_PREMIUM")
+        pack.image("premiumPrice","IMAGE_UI_PACKETS_PRICE_TAB_PREMIUM")
         for k in PLANTS:
             pack.image("seed"+k,"IMAGE_UI_PACKETS_"+k.upper().replace("TOOL_","TOOLS_"))
         for k in "applemortar bombegranate caulipower electriccurrant goldbloom jalapeno kiwibeast powerlily snowpea solartomato squash torchwood wasabiwhip".split():

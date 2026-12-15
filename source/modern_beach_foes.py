@@ -1,4 +1,5 @@
 """Big Wave Beach zombie rigs, equipment and combat parameters from 13.6.3."""
+import re
 from animation import Animation
 
 BEACH_FOES={
@@ -46,7 +47,11 @@ def beach_foes_data(fields,res,cpp,clip_cues):
     def emit(key,value,kind="auto"):
         fields.append("constexpr "+kind+" "+key+"="+cpp(value)+";")
     for name in BEACH_FOES:
-        pam=Animation(res.bundle.file(*res.pams[types[name]["PopAnim"]]))
+        raw=res.bundle.file(*res.pams[types[name]["PopAnim"]])
+        pam=Animation(raw)
+        # Gargantuar has both shared and beach-specific footsteps on the same frames.
+        lower=re.findall(rb"playsample..(Play_[a-zA-Z_0-9]+)",raw)
+        pam.samples.extend((i,s.decode()) for i,s in zip(pam.commands.get("playsample",[]),lower,strict=True))
         cues.extend([name+"/"+label,t,event] for label,t,event in clip_cues(pam))
         if name=="beach_fisherman":
             # The tip of the rod moves independently of the reel and hand.

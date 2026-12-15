@@ -69,8 +69,10 @@ bool resolveRise(GraveRise rise){
 }
 void nightBreak(const Grave& g){
     double x=cx(g.c),y=cy(g.r);
-    effects.push_back({"graveBreak/animation",x,y+25});
-    audio.play("Play_Zomb_Egypt_Grave_Crumble");
+    if(!g.eaten){
+        effects.push_back({"graveBreak/animation",x,y+25});
+        audio.play("Play_Zomb_Egypt_Grave_Crumble");
+    }
     if(g.kind==1)for(int dx:{-24,24})drop(x+dx,y,graveSun/2);
     if(g.kind==2)dropFood(x,y,54);
 }

@@ -18,6 +18,8 @@
 #ifdef PVZ_JOINED
 namespace adventure {
     int checks(HINSTANCE);
+    bool canEnterWorld(int,const Clears&);
+    void drawSelector(WorldSelect&,HWND,HDC,int,int,float,const Clears&,double,int,int,int,const std::wstring&,int,int);
     bool visit(HWND,const Progress&,Host,bool,bool,int,bool);
 }
 #endif
@@ -76,6 +78,7 @@ enum class Action { play, discord, github, changes, through, skip, takePrize, da
                     pause,resume,retry,home,next,advance,players,slot1,slot2,slot3,rename,confirm,controls,speed,replayIntro,
                     egyptDay,seed0,seed1,seed2,seed3,seed4,seed5,seed6,seed7,seed8,seed9,seed10,seed11,seed12,seed13,seed14,seed15,seed16,seed17,plantNow,worldsMenu,lawnPractice,startStand,viewLineup,tryCounter,playCounter,butterCounter,leavePractice,
                     album,playSong,previousSong,nextSong,previousPage,nextPage,song0,song1,song2,song3,song4,
+                    resetProgress,resetYes,resetNo,
                     doomGo,doomReturn,doomRetire,doomCard0,doomCard1,doomCard2,doomCard3,doomTalk,doomQuit,doomConfirm,doomCancel };
 struct Button {
     Action action; RectF box; std::wstring text; bool enabled=true;
@@ -96,6 +99,11 @@ struct View {
     Sound sound;
     Album album;
     Profile saved;
+    int resetSlot=-1;
+    Profile resetSnapshot;
+    bool resetFailed=false;
+    double resetAge=0;
+    static constexpr double resetFade=2.8, resetEnd=3.35;
     Scene dayPickerParent=Scene::title;
     Action service=Action::changes;
     bool failedSave=false,keyboard=false,down=false,drag=false,replaceName=false,welcome=false;
@@ -188,6 +196,7 @@ struct View {
     // Keep them distinct from the story days, which have different objectives.
     void importAdventure(const std::filesystem::path& local){
         auto& p=game.profile;
+        if(p.resetGeneration)return; // A reset retires the old standalone save for this slot.
         bool skipped=save.importStandalone(adventure::oldProgressFile(local,players.active),p.adventure);
         if(!game.canVisitEgypt()){
             int lessons=0;
@@ -245,8 +254,10 @@ struct View {
         return awarded;
     }
     void recordBattle(const std::string& id){
+        int next=atlas.tab+2;
+        bool gated=next<=adventure::worldCount&&!adventure::canEnterWorld(next,game.profile.adventure.wins);
         game.profile.adventure.wins.insert(id);
-        labeledPage=-1;
+        if(gated&&adventure::canEnterWorld(next,game.profile.adventure.wins))pendingReveal=next;
         saveProfile();
     }
 #endif
@@ -254,7 +265,7 @@ struct View {
         saved=game.profile=save.read();
         failedSave=false;retrySaveAt={};
 #ifdef PVZ_JOINED
-        labeledPage=-1;
+        selector.reset();pendingReveal=-1;
         auto file=SaveFile::defaultPath();
         if(!file.empty() && players.slot(0)==file)importAdventure(file.parent_path().parent_path());
 #endif
@@ -286,7 +297,7 @@ struct View {
         }
     }
     bool animating() const {
-        return ((game.scene==Scene::lawn || game.scene==Scene::pickup) && !game.paused) ||
+        return game.scene==Scene::resetLoss || ((game.scene==Scene::lawn || game.scene==Scene::pickup) && !game.paused) ||
                game.inMovie() || game.scene==Scene::reward || game.scene==Scene::story || game.scene==Scene::chooser ||
                game.inWorlds() || (game.scene==Scene::pyramidHall && (game.profile.run.state!=PyramidRun::draft ||
                    game.hall.age-game.hall.slide<.85 || game.hall.age-game.hall.flip<.2)) || (game.scene==Scene::album && album.playing);
@@ -294,7 +305,10 @@ struct View {
     void step(Clock::time_point now=Clock::now()) {
         double elapsed=std::chrono::duration<double>(now-last).count();last=now;
         Scene previous=game.scene;
-        if(game.scene==Scene::lawn || game.scene==Scene::pickup || game.scene==Scene::story || game.inMovie()) {
+        if(game.scene==Scene::resetLoss){
+            resetAge+=elapsed;
+            if(resetAge>=resetEnd)game.scene=Scene::settings;
+        }else if(game.scene==Scene::lawn || game.scene==Scene::pickup || game.scene==Scene::story || game.inMovie()) {
             accumulator+=std::min(.25,elapsed);
             while(accumulator>=1./60){
                 // Each displayed fast frame advances 25 ms. Split it evenly so
@@ -361,14 +375,28 @@ struct View {
             if(canPractice())list.push_back({A::tryCounter,{chooserLeft()+12,665,236,58},L"Practice  (T)"});
             return list;
         }
+        case Scene::resetPick:{
+            std::vector<Button> list;
+            for(int i=0;i<3;++i)list.push_back({Action(int(A::slot1)+i),{316,235.f+70*i,392,60},
+                std::to_wstring(i+1)+L".  "+players.names[i]});
+            list.push_back({A::resetNo,{401,499,222,60},L"Cancel"});
+            return list;}
+        case Scene::resetConfirm:
+            // A second Enter should cancel. Keep the erase button below all three name rows.
+            return {{A::resetNo,{525,460,222,72},L"NOOOO!!!"},{A::resetYes,{277,460,222,72},L"BRAINZZZZ!"}};
+        case Scene::resetLoss:if(resetAge<resetFade)return {};[[fallthrough]];
         case Scene::settings:{
             std::vector<Button> list{{A::music,{333,170,358,60},game.profile.music?L"Music on":L"Music off"},
                     {A::effects,{333,239,358,60},game.profile.effects?L"Sound effects on":L"Sound effects off"},
                     {A::upgrades,{333,308,358,68},game.profile.gardenUpgrades?L"Garden upgrades on":L"Garden upgrades off"},
                     {A::assist,{333,385,358,68},game.profile.assist?L"Assist on":L"Assist off"},
-                    {A::controls,{333,464,358,54},L"Controls"},{A::days,{333,528,358,54},L"Tutorial replays"},
+                    {A::controls,{333,464,174,54},L"Controls"},{A::days,{517,464,174,54},L"Tutorial replays"},
+                    {A::resetProgress,{333,528,358,54},L"Reset Progress",save.enabled()},
                     {A::back,{292,92,58,58},L"Back"}};
-            if(!album.songs.empty())list.insert(list.end()-1,{A::album,{333,592,358,54},game.profile.music?L"Soundtrack":L"Soundtrack (music off)",game.profile.music});
+            if(!album.songs.empty()){
+                list[list.size()-2].box.Y=592;
+                list.insert(list.end()-2,{A::album,{333,528,358,54},game.profile.music?L"Soundtrack":L"Soundtrack (music off)",game.profile.music});
+            }
             return list;}
         case Scene::album:{
             std::vector<Button> list{{A::playSong,{425,610,174,61},album.playing?L"Pause":L"Play"},
@@ -463,6 +491,25 @@ struct View {
         case A::takePrize:g.takePrize();break;
         case A::days:dayPickerParent=g.scene;g.scene=Scene::days;break;
         case A::settings:g.scene=Scene::settings;break;
+        case A::resetProgress:
+            if(g.scene!=Scene::settings || !save.enabled())return;
+            resetFailed=false;g.scene=Scene::resetPick;break;
+        case A::resetNo:
+            g.scene=g.scene==Scene::resetConfirm?Scene::resetPick:Scene::settings;
+            resetSlot=-1;resetSnapshot={};resetFailed=false;break;
+        case A::resetYes:{
+            if(g.scene!=Scene::resetConfirm || resetSlot<0 || resetSlot>=3)return;
+            int slot=std::exchange(resetSlot,-1);
+            SaveFile target(players.slot(slot));
+            resetFailed=!target.resetProgress(resetSnapshot);
+            resetSnapshot={};
+            if(resetFailed){g.scene=Scene::resetPick;break;}
+            if(slot==players.active){
+                auto seed=g.random();g=Game{};g.random.seed(seed);
+                save=std::move(target);loadProfile();
+            }
+            resetAge=0;focus=0;g.scene=Scene::resetLoss;g.cues.push_back(Cue::loss);
+            sync();return;}
         case A::album:g.scene=Scene::album;break;
         case A::playSong:album.toggle();break;
         case A::previousSong:case A::nextSong:album.start(album.current+(a==A::nextSong?1:-1));break;
@@ -485,6 +532,11 @@ struct View {
         case A::players:g.scene=Scene::players;break;
         case A::controls:g.scene=Scene::controls;break;
         case A::slot1:case A::slot2:case A::slot3:{
+            if(g.scene==Scene::resetPick){
+                resetSlot=int(a)-int(A::slot1);
+                resetSnapshot=SaveFile(players.slot(resetSlot)).read();
+                resetFailed=false;g.scene=Scene::resetConfirm;break;
+            }
             int previous=players.active;players.active=int(a)-int(A::slot1);
             if(!players.write()){players.active=previous;failedSave=true;break;}
             save=SaveFile(players.slot(players.active));loadProfile();g.goHome();break;}
@@ -527,7 +579,7 @@ struct View {
         if(a==A::worldsMenu)g.cues.push_back(Cue::universeUp);
         else if(a==A::settings)g.cues.push_back(Cue::optionsUp);
         else if(a==A::music || a==A::effects || a==A::upgrades || a==A::assist || a==A::controls || a==A::days || a==A::album)g.cues.push_back(Cue::tabUp);
-        else if(a==A::back)g.cues.push_back(Cue::backTab);
+        else if(a==A::back || a==A::resetNo)g.cues.push_back(Cue::backTab);
         else if(a==A::discord || a==A::github || a==A::changes || a==A::confirm)g.cues.push_back(Cue::nextUp);
         else if(a==A::play || a==A::replayIntro)g.cues.push_back(Cue::playUp);
         else if(a==A::next || a==A::through)g.cues.push_back(Cue::nextUp);
@@ -563,6 +615,7 @@ struct View {
         return game.collect(x,y,bank.X,bank.Y);
     }
     void pointerDown(float x,float y) {
+        if(game.scene==Scene::resetLoss)return;
         keyboard=false;down=true;drag=false;pressed.reset();mouseX=x;mouseY=y;
         if(game.inWorlds()){worldDown(x,y);return;}
         if(game.scene==Scene::splash){finishSplash();sync();return;}
@@ -619,6 +672,7 @@ struct View {
         drag=false;
     }
     void key(WPARAM key) {
+        if(game.scene==Scene::resetLoss)return;
         keyboard=true;
         if(beforePractice){
             if(key==VK_ESCAPE)act(Action::leavePractice);
@@ -644,7 +698,8 @@ struct View {
         }
         if(game.leavePyramid && (key==VK_ESCAPE || key==VK_SPACE)){act(Action::doomCancel);return;}
         if(key==VK_ESCAPE) {
-            if(game.scene==Scene::album || game.scene==Scene::settings || game.scene==Scene::days || game.scene==Scene::players || game.scene==Scene::chooser ||
+            if(game.scene==Scene::resetPick || game.scene==Scene::resetConfirm)act(Action::resetNo);
+            else if(game.scene==Scene::album || game.scene==Scene::settings || game.scene==Scene::days || game.scene==Scene::players || game.scene==Scene::chooser ||
                game.scene==Scene::rename || game.scene==Scene::controls || game.scene==Scene::tutorialPrompt || game.scene==Scene::service)act(Action::back);
             else if(game.scene==Scene::reward)act(Action::home);
             else if(game.scene==Scene::lawn || game.waitingForPrize()) {
@@ -879,11 +934,16 @@ struct View {
         panel(g,r,Color(255,98,77,53),Color(255,50,42,35),Color(255,44,33,27),24,4);
         panel(g,{r.X+6,r.Y+5,r.Width-12,r.Height-12},Color(255,89,75,58),Color(255,63,54,45),Color(255,165,144,106),19);
     }
-    void buttonSkin(Graphics& g,int id,RectF r) {
+    void buttonSkin(Graphics& g,int id,RectF r,bool red=false) {
         auto im=get(id);float w=float(im->GetWidth()),h=float(im->GetHeight());
         constexpr float cap=16;
         float edge=cap*r.Height/h;
         ImageAttributes attr;attr.SetWrapMode(WrapModeTileFlipXY);
+        if(red){
+            // Reuse the pressed and raised green art, including its bevel and shadow.
+            ColorMatrix tint={{{0,.70f,0,0,0},{1,0,0,0,0},{0,0,.92f,0,0},{0,0,0,1,0},{0,0,0,0,1}}};
+            attr.SetColorMatrix(&tint);
+        }
         float src[]={0,cap,w-cap,w},dest[]={r.X,r.X+edge,r.GetRight()-edge,r.GetRight()};
         for(int i=0;i<3;++i)g.DrawImage(im,RectF(dest[i],r.Y,dest[i+1]-dest[i],r.Height),
             src[i],0.f,src[i+1]-src[i],h,UnitPixel,&attr);
@@ -968,14 +1028,15 @@ struct View {
             return;
         }
         bool day=b.action>=Action::day1 && b.action<=Action::day4;
-        bool primary=b.action==Action::doomGo || b.action==Action::playSong || b.action==Action::play || b.action==Action::next || (welcome && b.action==Action::confirm) || b.action==Action::resume ||
+        bool primary=b.action==Action::resetYes || (b.action==Action::resetNo && game.scene==Scene::resetConfirm) ||
+                     b.action==Action::doomGo || b.action==Action::playSong || b.action==Action::play || b.action==Action::next || (welcome && b.action==Action::confirm) || b.action==Action::resume ||
                      b.action==Action::retry || b.action==Action::advance || b.action==Action::plantNow || b.action==Action::egyptDay;
         int skin=primary?(pushed?buttonGreenDown:buttonGreen):(pushed?buttonPurpleDown:buttonPurple);
         if(b.action==Action::skip)skin=buttonBrown;
         if(b.action==Action::play || b.action==Action::next || (welcome && b.action==Action::confirm))skin=pushed?buttonPurpleDown:buttonPurple;
         if(!b.enabled)skin=buttonBrown;
         if(b.action>=Action::slot1 && b.action<=Action::slot3 && int(b.action)-int(Action::slot1)==players.active)skin=buttonGreen;
-        buttonSkin(g,skin,r);
+        buttonSkin(g,skin,r,b.action==Action::resetNo && game.scene==Scene::resetConfirm);
         if(!b.enabled){GraphicsPath path;rounded(path,r,12);SolidBrush gray(Color(140,50,49,47));g.FillPath(&gray,&path);}
         if(hot){GraphicsPath path;rounded(path,{r.X+2,r.Y+2,r.Width-4,r.Height-4},11);Pen line(Color(255,255,236,135),3);g.DrawPath(&line,&path);}
         if(pushed)r.Y+=2;
@@ -987,6 +1048,7 @@ struct View {
             label(g,status,{r.X+79,r.Y+41,165,31},15,Color(255,242,227,195),false,StringAlignmentNear);
         } else {
             float size=b.action==Action::play?36.f:primary?30.f:22.f;
+            if(b.action==Action::days && r.Width<200)size=19.f;
             label(g,b.text,{r.X+1,r.Y+2,r.Width,r.Height},size,Color(255,50,39,38));
             label(g,b.text,r,size);
         }
@@ -1006,6 +1068,10 @@ struct View {
         if(game.buyDrill())return game.purchaseAge>=0?buyAdvice[1]:game.giftReady() && !game.confirmFood?buyAdvice[0]:L"";
         if(game.practicing())return lessonHint();
         if(game.selected==Kind::food)return foodAdvice[0];
+        auto rechargeHint=[&](int i){
+            return std::wstring(names[i])+L" ready in "+std::to_wstring(int(std::ceil(game.cooldown[i])))+L"s.";
+        };
+        if(game.selected<Kind::shovel && game.cooldown[int(game.selected)]>0)return rechargeHint(int(game.selected));
         if(game.selected==Kind::buster)return busterInfo[3];
         if(!game.planning && game.mowerGoal() && game.defenseAge<4. && game.selected==Kind::none)return protectText[2];
         if(game.coinWaiting)return coinAdvice;
@@ -1015,7 +1081,7 @@ struct View {
         if(!keyboard && game.lesson==Lesson::defend && over!=Kind::none && over!=Kind::food && over!=Kind::shovel && game.selected==Kind::none){
             int i=int(over);auto cost=std::to_wstring(Game::seed(i).cost);
             if(game.beltDay())return names[i];
-            if(game.cooldown[i]>0)return std::wstring(names[i])+L" recharges in "+std::to_wstring(int(std::ceil(game.cooldown[i])))+L" seconds.";
+            if(game.cooldown[i]>0)return rechargeHint(i);
             return std::wstring(names[i])+L"  \u00b7  "+cost+L" sun";
         }
         if(game.lesson==Lesson::collectSun)return fallingSunAdvice;
@@ -1499,7 +1565,7 @@ struct View {
             if(game.selected==Kind::shovel){
                 auto saved=g.Save();g.TranslateTransform(float(x),float(y));g.RotateTransform(-32);
                 drawImage(g,shovelDrag,-34,-38,145,75);g.Restore(saved);
-            }else if(game.selected!=Kind::food && (tile<0 || game.validTile(tile,game.selected))){
+            }else if(game.selected!=Kind::food && game.ready(game.selected) && (tile<0 || game.validTile(tile,game.selected))){
                 static constexpr int preview[]={plantIdle,flowerIdle,nutIdle,mineReady,cabbageIdle,icePlantIdle,choyIdle,twinIdle,boomerIdle,busterStart,doubleSunIdle,threeIdle,kernelIdle,melonIdle,snapIdle,spikeIdle,cocoIdle,beanIdle};
                 int id=game.selected==Kind::cabbage?cabbageRest(game.time):preview[int(game.selected)];
                 lawnPlant(game.selected,id,game.time,x,y);
@@ -2005,6 +2071,7 @@ struct View {
         actorClip={std::max(0L,std::lround(layout.x-margin)),std::max(0L,std::lround(layout.y)),
                    std::min(long(width),std::lround(width-layout.x+margin)),std::min(long(height),std::lround(height-layout.y))};
         bool menu=game.scene==Scene::album || game.scene==Scene::title || game.scene==Scene::service || game.scene==Scene::days || game.scene==Scene::settings ||
+                  game.scene==Scene::resetPick || game.scene==Scene::resetConfirm || game.scene==Scene::resetLoss ||
                   game.scene==Scene::players || game.scene==Scene::rename || game.scene==Scene::controls;
         int id=menu?titleImage:game.scene==Scene::tutorialPrompt?lawnBare:game.readingNote()?(game.pirateDay()?pirateLetter:noteEgypt):game.scene==Scene::reward?awardBackdrop:lawnImageId();
         position(g,layout);
@@ -2060,6 +2127,30 @@ struct View {
             return;
         case Scene::days:shade(g);card(g,{212,161,600,game.canVisitEgypt()?490.f:447.f});title(g,L"Tutorial replays",{238,179,548,65},42);
             label(g,name()+L"'s House",{238,240,548,29},19,Color(255,235,220,184));break;
+        case Scene::resetPick:
+            shade(g);card(g,{246,120,532,470});title(g,L"Reset Progress",{270,136,484,58},37);
+            label(g,L"Which player should start over?",{268,190,488,37},22);
+            if(resetFailed)label(g,L"Could not reset progress. Please try again.",{260,449,504,38},19,Color(255,255,187,115));
+            break;
+        case Scene::resetConfirm:
+            shade(g,177);card(g,{208,177,608,397});
+            title(g,L"Reset Progress",{232,195,560,58},38);
+            label(g,std::to_wstring(resetSlot+1)+L".  "+players.names[resetSlot],{235,250,554,48},26,Color(255,255,223,125));
+            label(g,L"You are about to let the zombies eat your brains!!! Are you sure you would like to continue?",
+                  {245,297,534,139},26,Color::White,true,StringAlignmentCenter,true);
+            break;
+        case Scene::resetLoss:
+            if(resetAge<resetFade){
+                // The loss scream lasts 88,997 samples at 32 kHz.
+                float t=float(resetAge),u=std::min(1.f,t/.38f);
+                float scale=1+2.7f*std::pow(u-1,3.f)+1.7f*std::pow(u-1,2.f);
+                shade(g,180);
+                fit(g,lostBrain,{512-184*scale,341-115*scale+4*std::sin(5*t),368*scale,230*scale});
+                if(t>.21f)outlined(g,L"The zombies ate your brains!",{70,467,884,106},52,Color(255,255,223,120));
+                if(t>2.4f)shade(g,int(255*std::clamp((t-2.4f)/.4f,0.f,1.f)));
+                return;
+            }
+            [[fallthrough]];
         case Scene::settings:shade(g);card(g,{274,72,476,album.songs.empty()?540.f:604.f});title(g,L"Options",{300,89,424,69},42);break;
         case Scene::album:{
             shade(g);card(g,{169,60,686,642});title(g,L"Soundtrack",{259,76,506,66},43);
@@ -2197,11 +2288,19 @@ struct View {
         }
         auto list=buttons();for(size_t i=0;i<list.size();++i)button(g,list[i],int(i));
         if(failedSave)label(g,L"Progress could not be saved.",{274,716,476,36},18,Color(255,255,217,122));
+        if(game.scene==Scene::resetLoss)shade(g,int(255*(resetEnd-resetAge)/(resetEnd-resetFade)));
     }
 };
 
 
-static void paintFrame(View& view,HDC dc,int width,int height) {
+static void paintFrame(View& view,HDC dc,int width,int height,HWND window=nullptr) {
+#ifdef PVZ_JOINED
+    if(view.game.scene==Scene::universe){
+        view.viewport=Layout(width,height);
+        view.universe(window,width,height);
+        return;
+    }
+#endif
     auto& target=view.framebuffer;
     view.spriteCache.beginFrame(view.animating());
     view.compose(width,height);
@@ -2235,6 +2334,9 @@ LRESULT CALLBACK windowProc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(window,nullptr,FALSE);return 0;
     case WM_CAPTURECHANGED:
         view->atlas.pressed=View::nothing;view->atlas.moving=false;
+#ifdef PVZ_JOINED
+        view->selector.drag=0;
+#endif
         view->down=false;view->drag=false;view->pressed.reset();return 0;
     case WM_RBUTTONDOWN: view->game.cancelTool();
         if(!view->animating())InvalidateRect(window,nullptr,FALSE);
@@ -2286,7 +2388,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps{}; HDC dc = BeginPaint(window,&ps);
-        if(rect.right>0 && rect.bottom>0)paintFrame(*view,dc,rect.right,rect.bottom);
+        if(rect.right>0 && rect.bottom>0)paintFrame(*view,dc,rect.right,rect.bottom,window);
         EndPaint(window,&ps); return 0;
     }
     case WM_DESTROY: view->sync();PostQuitMessage(0);return 0;
@@ -2345,7 +2447,11 @@ static int runGame(HWND window,View& view) {
                     g.profile.gardenUpgrades,view.wallet(),
                     [&](int award,int thirds,unsigned seed){return view.updateWallet(award,thirds,seed);},
                     g.profile.assist,[&](int delta,adventure::Wallet& bank){return view.assistTransaction(delta,bank);},
-                    [&](const std::string& day,const adventure::PinataPrize& p,adventure::Wallet& bank){return view.grantPrize(day,p,bank);},
+                    [&](const std::string& day,const adventure::PinataPrize& p,adventure::Wallet& bank,adventure::PrizeBook& book){
+                        bool awarded=view.grantPrize(day,p,bank);
+                        book=g.profile.adventure.pinatas;
+                        return awarded;
+                    },
                     [&,expected=g.profile.adventure.zones](const adventure::ZoneBook& zones,int delta,adventure::Wallet& bank) mutable {
                         // Intermediate wallet saves can refresh this window's profile while the active board is older.
                         if(expected!=view.saved.adventure.zones||!view.saveZones(zones,delta,bank))return false;
@@ -2458,8 +2564,34 @@ static void campaignChecks(HINSTANCE instance){
         game.start(i);expect(game.scene==Scene::lawn&&game.stage==i,"Campaign tutorial");
         capture((L"campaign-lawn-"+std::to_wstring(i+1)+L".png").c_str());
     }
+    {
+        constexpr auto mine=Kind::mine;
+        constexpr int i=int(mine);
+        const int cost=Game::seed(i).cost;
+        view.key('4');expect(game.selected==Kind::none,"Preselection during countdown");
+        game.time=Game::openingEnd+1;
+        game.sun=cost-1;
+        view.key('4');expect(game.selected==Kind::none,"Unaffordable preselection");
+        game.sun=cost;
+        view.key('4');expect(game.selected==mine && !game.ready(mine),"Keyboard preselection");
+        view.key(VK_ESCAPE);expect(!game.paused && game.selected==Kind::none,"Cancel preselection");
+        auto box=view.seedBox(game.packetSlot(i));
+        auto target=view.onScreen(Game::cx(18),Game::cy(18));
+        view.pointerDown(box.X+40,box.Y+30);view.pointerUp(target.X,target.Y);
+        expect(game.selected==mine && game.sun==cost && !game.count(mine),"Early drag consumed selection");
+        game.cooldown[i]=2./60;
+        game.tick(1./60);view.cursorTile=18;view.key(VK_RETURN);
+        expect(game.selected==mine && !game.count(mine) && game.sun==cost,"Planted one frame early");
+        game.tick(1./60);
+        expect(game.ready(mine) && game.selected==mine && !game.count(mine),"Preselection auto-planted");
+        view.key(VK_RETURN);
+        expect(game.plants[18].kind==mine && game.selected==Kind::none && !game.sun && !game.ready(mine),"Manual placement after recharge");
+        game.start(1);game.time=Game::openingEnd+1;game.sun=500;game.cooldown[0]=2;
+        view.key('1');expect(game.selected==Kind::none,"Preselection bypassed Sunflower lesson");
+        log<<"Seed preselection, cancellation, drag, lesson and exact recharge passed.\n";
+    }
     game.goHome();click(Action::play);expect(game.scene==Scene::universe,"Returning player Worlds");
-    capture(L"campaign-worlds.png");
+    game.time+=1;capture(L"campaign-worlds.png");
     auto tap=[&](RectF box){
         float x=box.X+box.Width/2,y=box.Y+box.Height/2;
         view.pointerDown(x,y);view.pointerUp(x,y);
@@ -2476,8 +2608,17 @@ static void campaignChecks(HINSTANCE instance){
     view.key(VK_ESCAPE);click(Action::settings);click(Action::days);
     capture(L"campaign-replays.png");click(Action::lawnPractice);visit(0,Scene::days);
     click(Action::back);click(Action::back);click(Action::play);
-    capture(L"campaign-worlds-first-compact.png",850,638);
+    game.time+=1;capture(L"campaign-worlds-first-compact.png",850,638);
+    tap({500,609,24,24});expect(view.selector.preview==1,"World review opens");
+    capture(L"campaign-worlds-review.png");
+    view.key(VK_ESCAPE);expect(!view.selector.preview&&game.scene==Scene::universe,"World review closes");
+    view.pointerDown(512,350);view.worldMove(212,350);view.pointerUp(212,350);
+    game.time+=1;expect(view.atlas.tab==1,"Drag to Pirate Seas");
     auto direct=[&](int index){
+        if(view.atlas.tab!=index){
+            tap({500.f+(index-5)*33,692,24,24});game.time+=1;
+            expect(view.atlas.tab==index,"Dot selects world");
+        }
         tap(view.islandBox(index));
         expect(view.destination==index+1 && view.atlas.tab==index && game.scene==Scene::universe &&
                game.profile.adventure.lastWorld==index+1,"Adventure island must open its 13.6.3 map");
@@ -2486,10 +2627,10 @@ static void campaignChecks(HINSTANCE instance){
     direct(0);direct(1);
     expect(!game.profile.pirateUnlocked,"Opening Adventure changed a story gate");
     view.key(VK_LEFT);view.key(VK_RETURN);visit(1,Scene::universe);
-    capture(L"campaign-worlds-return.png");
+    game.time+=1;capture(L"campaign-worlds-return.png");
     for(int i=0;i<2;++i){
         auto card=view.islandBox(i);
-        expect(view.worldHit(card.X+card.Width/2,653)==View::nothing,"Unexpected button below Adventure counter");
+        expect(view.worldHit(card.X+card.Width/2,661)==View::nothing,"Unexpected button below Adventure counter");
     }
     view.key('C');expect(game.scene==Scene::map && view.atlas.world==0,"Egypt story shortcut");
     capture(L"campaign-egypt.png");tap(view.adventureBox());visit(1,Scene::map);
@@ -2501,17 +2642,17 @@ static void campaignChecks(HINSTANCE instance){
     capture(L"campaign-pirates.png");tap(view.adventureBox());visit(2,Scene::map);
     view.key(VK_ESCAPE);
     for(int i=2;i<View::worldCount;++i){
-        if(i%4==0)tap(view.pageBox(1));
-        expect(view.worldPage()==i/4,"Island paging");
+        tap(view.pageBox(1));game.time+=1;
+        expect(view.atlas.tab==i,"Island paging");
         if(i==4){capture(L"campaign-worlds-middle.png");capture(L"campaign-worlds-compact.png",850,638);}
         if(i==8)capture(L"campaign-worlds-last.png");
         direct(i);
     }
     view.key(VK_ESCAPE);click(Action::play);
-    expect(view.atlas.tab==10 && view.worldPage()==2,"Remember last world");
+    expect(view.atlas.tab==10,"Remember last world");
     view.key(VK_RIGHT);expect(view.atlas.tab==0,"Keyboard wrap to Egypt");
-    view.key(VK_PRIOR);expect(view.worldPage()==2,"Previous page wrap");
-    view.key(VK_NEXT);expect(view.worldPage()==0,"Next page wrap");
+    view.key(VK_PRIOR);expect(view.atlas.tab==10,"Previous page wrap");
+    view.key(VK_NEXT);expect(view.atlas.tab==0,"Next page wrap");
     view.key('C');expect(game.scene==Scene::map && view.atlas.world==0,"Classic keyboard shortcut");
     tap(view.tabRect(3));expect(view.destination==6,"Far Future shortcut");
     view.destination=View::homeCampaign;
@@ -2575,7 +2716,7 @@ static void campaignChecks(HINSTANCE instance){
     expect(game.profile.adventure.lastWorld==3 && game.profile.adventure.wins.contains("cowboy1") &&
            game.profile.adventure.wins.contains("future1") && game.profile.adventure.wins.contains("pirate7") &&
            game.profile.coins==123 && game.profile.lootTicks==12 && game.profile.rollSeed && game.canVisitEgypt() && !game.profile.music && !game.profile.effects,"Reload merged profile");
-    game.goHome();click(Action::play);capture(L"campaign-worlds-saved.png");
+    game.goHome();click(Action::play);game.time+=1;capture(L"campaign-worlds-saved.png");
     view.key(VK_ESCAPE);view.act(Action::slot2);view.importAdventure(scratch);view.saveProfile();
     expect(view.players.active==1 && game.profile.cleared==1 && !game.canVisitEgypt() &&
            game.profile.adventure.wins.size()==1 && game.profile.adventure.lastWorld==1 && !game.profile.coins && !game.profile.lootTicks,"Isolated second garden");
@@ -2609,11 +2750,62 @@ static void campaignChecks(HINSTANCE instance){
     view.loadProfile();
     expect(game.profile.adventure.pinatas.at("egypt4")==prize&&game.profile.adventure.introPaid&&
            !view.grantPrize("egypt4",prize,balance)&&balance.balance==5000,"Pinata reload");
-    log<<"Prize receipt, stale window, replay and profile reload passed.\n";
+    auto beforeDuo=game.profile;
+    expect(view.grantPrize("egypt6",adventure::PinataPrize{1000},balance)&&balance.balance==6200,"Duo stamp bonus");
+    auto staleDuo=beforeDuo;
+    staleDuo.adventure.wins.insert("egypt6");
+    staleDuo.adventure.pinatas.emplace("egypt6",adventure::PinataPrize{1000});
+    expect(view.save.write(staleDuo,beforeDuo,0,&awarded)&&!awarded&&staleDuo.coins==6200,"Stale set bonus");
+    view.loadProfile();
+    expect(game.profile.adventure.pinatas.at("egypt6").setBonus==200&&game.profile.coins==6200,"Duo reload");
+    log<<"Prize receipt, stamp bonus, stale window, replay and profile reload passed.\n";
     view.act(Action::slot1);
     expect(game.profile.coins==123&&game.profile.adventure.pinatas.empty()&&!game.profile.adventure.introPaid&&game.profile.adventure.wins.contains("future1")&&
            !SaveFile(view.players.slot(1)).read().adventure.introPaid,"Assist player isolation");
     log<<"Assist off, one-time coin gift, purchases, stale windows, insufficient coins and profile isolation passed.\n";
+    {
+        // These three slots and both old standalone saves live under scratch.
+        game.profile.adventure.zones[1].depth=7;
+        view.saveProfile();
+        SaveFile other(view.players.slot(1)),third(view.players.slot(2));
+        auto first=game.profile,two=other.read(),three=third.read();
+        auto roster=view.players.names;
+        click(Action::settings);capture(L"campaign-options.png");
+        click(Action::resetProgress);capture(L"campaign-reset-picker.png");
+        click(Action::slot2);capture(L"campaign-reset-warning.png");
+        view.key(VK_RETURN);
+        expect(game.scene==Scene::resetPick && other.read()==two,"Reset confirmation must default to No");
+        click(Action::resetNo);
+        expect(game.scene==Scene::settings && view.save.read()==first && third.read()==three,"Cancel reset");
+        click(Action::resetProgress);click(Action::slot3);
+        auto newer=three;newer.coins++;
+        expect(third.write(newer,three),"Concurrent reset fixture");
+        click(Action::resetYes);
+        expect(view.resetFailed && game.scene==Scene::resetPick && third.read()==newer,"Reset over a changed profile");
+        click(Action::slot3);click(Action::resetYes);
+        expect(game.scene==Scene::resetLoss && view.animating() && !Sound::score(game).id,"Muted reset loss");
+        view.key(VK_ESCAPE);view.step(view.last+std::chrono::milliseconds(600));
+        capture(L"campaign-reset-loss.png");
+        expect(game.scene==Scene::resetLoss && game.profile==first && other.read()==two && view.players.active==0,"Wrong reset slot");
+        auto fresh=third.read();
+        expect(fresh.resetGeneration==1 && !fresh.coins && fresh.adventure==adventure::Progress{} &&
+               fresh.assist && !third.write(newer,three),"Reset prize, Assist and stale writer");
+        view.step(view.last+std::chrono::milliseconds(2400));capture(L"campaign-reset-fade.png");
+        view.step(view.last+std::chrono::milliseconds(400));
+        expect(game.scene==Scene::settings && !view.animating(),"Reset return to options");
+        click(Action::resetProgress);view.key(VK_RETURN);view.key(VK_LEFT);view.key(VK_RETURN);
+        expect(game.scene==Scene::resetLoss && !game.canVisitEgypt() && game.profile.resetGeneration==1,"Keyboard active reset");
+        view.step(view.last+std::chrono::seconds(4));
+        view.loadProfile();view.importAdventure(scratch);
+        expect(!game.profile.coins && !game.profile.cleared && game.profile.adventure==adventure::Progress{} &&
+               !game.profile.music && !game.profile.effects && game.profile.assist && !view.save.write(first,first) &&
+               PlayerSlots(view.players.slot(0)).names==roster && other.read()==two && third.read()==fresh,
+               "Reset restored old progress or changed another player");
+        game.profile.cleared=1;view.saveProfile();view.loadProfile();view.importAdventure(scratch);
+        expect(game.profile.cleared==1 && game.profile.resetGeneration==1 && game.profile.adventure.wins.empty(),
+               "New game failed to persist after reset");
+        log<<"Options reset, cancellation, stale writer, profile isolation, fade and migration guard passed.\n";
+    }
     for(auto path:{original,second,view.players.slot(0),view.players.slot(1),view.players.slot(2),scratch/"profile.dat.players"})
         std::filesystem::remove(path);
     std::filesystem::remove(original.parent_path());std::filesystem::remove(scratch);

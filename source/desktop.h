@@ -61,6 +61,15 @@ class SaveFile {
     std::filesystem::path path;
     struct LegacyRecords { adventure::Wallet wallet; adventure::PrizeBook receipts; adventure::ZoneBook zones; };
     std::optional<LegacyRecords> legacy;
+    struct WriteLock {
+        HANDLE handle=CreateMutexW(nullptr,FALSE,L"Local\\PvZ2WindowsTutorialProfileWrite");
+        WriteLock(){
+            if(!handle)return;
+            auto status=WaitForSingleObject(handle,250);
+            if(status!=WAIT_OBJECT_0 && status!=WAIT_ABANDONED){CloseHandle(handle);handle=nullptr;}
+        }
+        ~WriteLock(){if(handle){ReleaseMutex(handle);CloseHandle(handle);}}
+    };
 public:
     explicit SaveFile(std::filesystem::path file={}) : path(std::move(file)) {}
     static std::filesystem::path defaultPath() {
@@ -128,6 +137,7 @@ public:
                     for(std::string id;extra>>id;)result.adventure.wins.insert(id);
                     while(std::getline(f,line)){
                         if(line=="PVZ2-F1 1")result.adventure.introPaid=true;
+                        else if(line.starts_with("PVZ2-R1 "))std::istringstream(line.substr(8))>>result.resetGeneration;
                         else if(line.starts_with("PVZ2-Z1 "))adventure::readZone(line,result.adventure.zones);
                         else adventure::readPrize(line,result.adventure.wins,result.adventure.pinatas);
                     }
@@ -137,12 +147,24 @@ public:
         }
         return {};
     }
+    // Replace only the confirmed record. Keep preferences, and leave an
+    // epoch on disk to fence off both old standalone files and open games.
+    bool resetProgress(const Profile& confirmed){
+        WriteLock lock;
+        if(!lock.handle || !enabled() || read()!=confirmed)return false;
+        Profile fresh;
+        fresh.music=confirmed.music;fresh.effects=confirmed.effects;
+        fresh.assist=confirmed.assist;fresh.gardenUpgrades=confirmed.gardenUpgrades;
+        fresh.resetGeneration=confirmed.resetGeneration+1;
+        if(!fresh.resetGeneration || !store(fresh))return false;
+        legacy.reset();
+        return true;
+    }
     bool write(Profile& v,const Profile& previous,int assistDelta=0,bool* awarded=nullptr,int zoneDelta=0) {
-        HANDLE lock=CreateMutexW(nullptr,FALSE,L"Local\\PvZ2WindowsTutorialProfileWrite");
-        if(!lock)return false;
-        auto status=WaitForSingleObject(lock,250);
-        if(status!=WAIT_OBJECT_0 && status!=WAIT_ABANDONED){CloseHandle(lock);return false;}
+        WriteLock lock;
+        if(!lock.handle)return false;
         auto current=read();
+        if(previous.resetGeneration!=current.resetGeneration || v.resetGeneration!=current.resetGeneration)return false;
         Profile merged{std::max(v.cleared,current.cleared),v.music!=previous.music?v.music:current.music,
                        v.effects!=previous.effects?v.effects:current.effects,
                        std::clamp(current.coins+v.coins-previous.coins,0,100000000),
@@ -159,11 +181,10 @@ public:
         merged.pirateKeys=std::clamp(current.pirateKeys+v.pirateKeys-previous.pirateKeys,0,1000000);
         merged.gardenUpgrades=v.gardenUpgrades!=previous.gardenUpgrades?v.gardenUpgrades:current.gardenUpgrades;
         merged.assist=v.assist!=previous.assist?v.assist:current.assist;
-        std::string settings=" "+std::to_string(int(merged.gardenUpgrades))+" "+std::to_string(int(merged.assist));
+        merged.resetGeneration=current.resetGeneration;
         for(int i=0;i<int(merged.cannonBest.size());++i){
             if(merged.pirateCleared>=5 && (!i || merged.medal(i-1)))
                 merged.cannonBest[i]=std::max(current.cannonBest[i],v.cannonBest[i]);
-            settings+=" "+std::to_string(merged.cannonBest[i]);
         }
         merged.run=current.run;
         if(v.run!=previous.run){
@@ -183,7 +204,7 @@ public:
             if(current.adventure.zones!=previous.adventure.zones||zones==previous.adventure.zones||
                zoneDelta< -merged.coins||zoneDelta>100000000||
                std::any_of(zones.begin(),zones.end(),[](const auto& p){return !adventure::validZone(p.first,p.second);})){
-                ReleaseMutex(lock);CloseHandle(lock);return false;
+                return false;
             }
             merged.adventure.zones=zones;
             merged.coins=std::min(100000000,merged.coins+zoneDelta);
@@ -206,39 +227,48 @@ public:
             for(auto& [id,receipt]:legacy->receipts)
                 if(merged.adventure.wins.contains(id))merged.adventure.pinatas.emplace(id,receipt);
         }
-        // A win, its packets and the coin credit share one atomic save.
+        // A win, its stamps and the coin credit share one atomic save.
         if(awarded)*awarded=false;
+        std::string stampDay;
         for(auto& [id,p]:v.adventure.pinatas){
             if(previous.adventure.pinatas.contains(id)||!merged.adventure.wins.contains(id))continue;
             if(merged.adventure.pinatas.emplace(id,p).second){
                 merged.coins=std::min(100000000,merged.coins+p.coins);
+                stampDay=id;
                 if(awarded)*awarded=true;
             }
         }
+        merged.coins=std::min(100000000,merged.coins+adventure::payStampSets(merged.adventure.pinatas,stampDay));
         // An Assist transaction always uses the latest durable balance and options.
         // Keep the original two records readable by existing installations.
         if(assistDelta){
             if(!merged.assist||merged.coins+assistDelta<0||
                (assistDelta>0&&(assistDelta!=adventure::introCoins||merged.adventure.introPaid||
                                 merged.adventure.wins.contains("egypt3")))){
-                ReleaseMutex(lock);CloseHandle(lock);return false;
+                return false;
             }
             if(assistDelta>0)merged.adventure.introPaid=true;
             merged.coins=std::min(100000000,merged.coins+assistDelta);
         }
+        if(!store(merged))return false;
+        v=std::move(merged);legacy.reset();
+        return true;
+    }
+private:
+    bool store(const Profile& merged) const {
+        std::string settings=" "+std::to_string(int(merged.gardenUpgrades))+" "+std::to_string(int(merged.assist));
+        for(int best:merged.cannonBest)settings+=" "+std::to_string(best);
         std::string extra="PVZ2-A1 "+std::to_string(merged.adventure.lastWorld);
         for(const auto& id:merged.adventure.wins)extra+=" "+id;
+        if(merged.resetGeneration)extra+="\nPVZ2-R1 "+std::to_string(merged.resetGeneration);
         if(merged.adventure.introPaid)extra+="\nPVZ2-F1 1";
         extra+=adventure::prizesText(merged.adventure.pinatas);
         extra+=adventure::zonesText(merged.adventure.zones);
-        bool ok=replaceSave(path,"PVZ2-T1 "+std::to_string(merged.cleared)+
+        return replaceSave(path,"PVZ2-T1 "+std::to_string(merged.cleared)+
             " "+std::to_string(int(merged.music))+" "+std::to_string(int(merged.effects))+" "+std::to_string(merged.coins)+
             " "+std::to_string(int(merged.choice))+" "+std::to_string(int(merged.mapUnlocked))+" "+std::to_string(merged.egyptCleared)+
             " "+std::to_string(merged.gateMask)+" "+std::to_string(merged.prizes)+" "+std::to_string(merged.sideStars)+" "+std::to_string(merged.bonusKeys)+" "+
             std::to_string(merged.lootTicks)+" "+std::to_string(merged.keyTicks)+" "+std::to_string(merged.rollSeed)+" "+std::to_string(merged.dayStarBits)+" "+std::to_string(int(merged.pirateUnlocked))+merged.run.save()+" "+std::to_string(int(merged.pirateCleared))+" "+std::to_string(merged.pirateKeys)+settings+"\n"+extra+"\n");
-        ReleaseMutex(lock);CloseHandle(lock);
-        if(ok){v=merged;legacy.reset();}
-        return ok;
     }
 };
 
@@ -311,6 +341,13 @@ class Sound {
             if(preparing.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
             commitPrepared();
         }
+#ifdef PVZ_JOINED
+        if(g.scene==Scene::splash||g.scene==Scene::title){
+            // Stage the full two-minute loop before the first visit to Worlds.
+            constexpr int atlas[]={mapMusic,spaceLoop,firstAccent,firstAccent+1,firstAccent+2,firstAccent+3};
+            stageBuffers(atlas);return;
+        }
+#endif
         if(!g.egypt() || g.scene!=Scene::loading)return;
         bool a=g.musicMode()==1,b=g.musicMode()==2;
         int stages[6]={a?miniASelect:b?miniBSelect:egyptSelectLoop,
@@ -326,6 +363,9 @@ class Sound {
                 stages[4]=stages[5]=0;
             }
         }
+        stageBuffers(stages);
+    }
+    void stageBuffers(std::span<const int> stages){
         for(int id:stages){
             if(!id || clips.contains(id))continue;
             preparingId=id;
@@ -360,11 +400,59 @@ class Sound {
         attackOffset[id]=track.offset;
         return clips.emplace(id,std::move(track.buffer)).first->second.Get();
     }
+    static Buffer readWave(IDirectSound* dev,const std::filesystem::path& path,WAVEFORMATEX& format,DWORD& bytes){
+        std::ifstream in(path,std::ios::binary|std::ios::ate);
+        auto length=in.tellg();
+        if(!in || length<44 || length>64*1024*1024)return {};
+        std::vector<BYTE> data(static_cast<size_t>(length));
+        in.seekg(0);
+        if(!in.read(reinterpret_cast<char*>(data.data()),data.size()))return {};
+        return decode(dev,data.data(),data.size(),format,bytes);
+    }
+#ifdef PVZ_JOINED
+    // File-backed 13.6.3 cues. Keep their IDs separate from embedded resources.
+    enum { islandPress=0x20000,islandPage,firstAccent };
+    int playingAccent=0;
+    static const char* mapWave(int id){
+        switch(id){
+        case gameData::tutorialTheme:return "tutorial";
+        case gameData::rewardTheme:return "tutorialLoss";
+        case gameData::mapMusic:return "space";
+        case gameData::spaceLoop:return "spaceWind";
+        case gameData::mapMenuPress:return "worldMenuPress";
+        case gameData::mapMenuRelease:return "worldMenuRelease";
+        case gameData::mapDissolve:return "Play_UI_Map_Screen_Dissolve";
+        case islandPress:return "worldPress";
+        case islandPage:return "worldPage";
+        }
+        static constexpr const char* accents[]={"spaceAccent0","spaceAccent1","spaceAccent2","spaceAccent3"};
+        return id>=firstAccent&&id<firstAccent+4?accents[id-firstAccent]:nullptr;
+    }
+    void spaceAccents(bool enabled){
+        if(playingAccent){
+            DWORD status=0;
+            auto b=get(playingAccent);
+            if(enabled&&b&&SUCCEEDED(b->GetStatus(&status))&&(status&DSBSTATUS_PLAYING))return;
+            stop(playingAccent);playingAccent=0;
+        }
+        if(enabled&&device){
+            // Wwise playlist 648027303 has three tones and three quiet slots.
+            int slot=std::min(3,std::uniform_int_distribution<int>(0,5)(variations));
+            static constexpr int gain[]={-370,-970,-1270,-970};
+            playingAccent=firstAccent+slot;play(playingAccent,gain[slot]);
+        }
+    }
+#endif
     static Prepared prepareBuffer(IDirectSound* dev,int id){
         auto mod=GetModuleHandleW(nullptr);
         int resource=id==secondHuge?gameData::egyptHugeLoop:id;
 #ifdef PVZ_JOINED
         if(id==gameData::titleTheme)resource=31014; // 13.6.3 StartupMusic from title.wav
+        if(auto name=mapWave(id)){
+            // space.wav already ends exactly at the exit marker.
+            WAVEFORMATEX format{};DWORD bytes=0;
+            return {readWave(dev,std::string("content/")+name+".wav",format,bytes),0};
+        }
 #endif
         auto res=FindResourceW(mod,MAKEINTRESOURCEW(resource),RT_RCDATA);
         if(!res)return {};
@@ -551,14 +639,8 @@ public:
     std::future<Recording> loadRecording(std::filesystem::path path) const {
         return std::async(std::launch::async,[path,output=device]{
             Recording song;
-            std::ifstream in(path,std::ios::binary|std::ios::ate);
-            auto length=in.tellg();
-            if(!in || length<44 || length>64*1024*1024)return song;
-            std::vector<BYTE> data(static_cast<size_t>(length));
-            in.seekg(0);
-            if(!in.read(reinterpret_cast<char*>(data.data()),data.size()))return song;
             WAVEFORMATEX format{};
-            song.buffer=decode(output.Get(),data.data(),data.size(),format,song.bytes);
+            song.buffer=readWave(output.Get(),path,format,song.bytes);
             if(song.buffer){
                 song.length=double(song.bytes)/format.nAvgBytesPerSec;
                 song.buffer->SetVolume(mixLevel(-1000));
@@ -612,6 +694,7 @@ public:
     static Track score(const Game& g){
         using namespace gameData;
         if(!g.profile.music)return {};
+        if(g.scene==Scene::resetLoss)return {rewardTheme,false,-1450};
         if(g.pirateDay()){
             if((g.scene==Scene::pickup || g.scene==Scene::reward) && g.revealAge>=0 && g.revealAge<7.45)
                 return {deckPrize,false,-1450};
@@ -647,6 +730,7 @@ public:
         case Scene::intro:return {openingTheme,false,-1050};
 #endif
         case Scene::title:case Scene::service:case Scene::settings:case Scene::players:
+        case Scene::resetPick:case Scene::resetConfirm:
         case Scene::rename:case Scene::controls:case Scene::days:return {titleTheme,true,-1650};
         case Scene::map:case Scene::universe:case Scene::worldPreview:return {mapMusic,true,-1250};
         case Scene::outro:return {tunnelMusic,false,-500};
@@ -686,14 +770,21 @@ public:
     }
     #include "score.h"
 #ifdef PVZ_JOINED
+    void worldPress(const Game& g){if(g.profile.effects&&!g.paused)effect(islandPress,-1100);}
+    void worldPage(const Game& g){if(g.profile.effects&&!g.paused)effect(islandPage,-950);}
+    void worldDissolve(const Game& g){if(g.profile.effects&&!g.paused)play(gameData::mapDissolve,-1250);}
     // Hold the existing DirectSound playheads while a battle owns the audio.
     void mapPlayback(Game& g,bool on){
-        if(on){sync(g);return;}
+        // The day-map renderer runs its own accent playlist while the host sleeps.
+        if(on)sync(g);
+        spaceAccents(false);
+        if(on)return;
         if(!holding){
             holding=true;
             for(auto part:{&activeMusic,&outgoing,&accent})pausePart(*part,true);
         }
         stop(ambience);ambience=0;
+        stop(gameData::mapDissolve);
         stop(gameData::gateMusic);
     }
 #endif
@@ -731,7 +822,7 @@ public:
         int wizard=onLawn && !muted && g.zapping()?sfxUIPowerUpWizardFinger[0]:0;
         if(wizard!=zapHum){stop(zapHum);zapHum=wizard;if(zapHum)play(zapHum,-940);}
         int conveyor=onLawn && !muted && g.beltDay() && g.openingPhase()==3?sfxConveyorBeltLP[0]:0;
-        if(conveyor!=beltHum){stop(beltHum);beltHum=conveyor;if(beltHum)play(beltHum,-1600,true);}
+        if(conveyor!=beltHum){stop(beltHum);beltHum=conveyor;if(beltHum)play(beltHum,-1850,true);}
         syncDisc(g,onLawn && !muted);
         int scratching=onLawn && !muted && std::any_of(g.plants.begin(),g.plants.end(),[](const Plant& p){
             return p.kind==Kind::spike && p.motion>0 && p.boost<0;
@@ -739,12 +830,20 @@ public:
         if(scratching!=spikes){stop(spikes);spikes=scratching;if(spikes)play(spikes,-1600,true);}
         int garden=muted?0:g.inWorlds()?(g.scene==Scene::map && g.harbor?deckSea[0]:spaceLoop):
                    onLawn?(g.pirateDay()?deckSea[0]:g.egypt()?desertWind:gardenAmbience):0;
+#ifdef PVZ_JOINED
+        spaceAccents(garden==spaceLoop);
+        if(garden!=spaceLoop&&ambience==spaceLoop)stop(mapDissolve);
+#endif
         if(garden!=ambience || (garden && wasOnLawn!=onLawn)) {
             stop(ambience);ambience=garden;
             if(ambience){
                 if(auto b=get(ambience)){
                     if(!wasOnLawn)b->SetCurrentPosition(0);
-                    b->SetVolume(mixLevel(g.inWorlds()?-1600:-950));b->Play(0,0,DSBPLAY_LOOPING);
+                    LONG volume=g.inWorlds()?-1600:-950;
+#ifdef PVZ_JOINED
+                    if(garden==spaceLoop)volume=-1800;
+#endif
+                    b->SetVolume(mixLevel(volume));b->Play(0,0,DSBPLAY_LOOPING);
                 }
             }
         }

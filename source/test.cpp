@@ -2788,7 +2788,7 @@ static void verify(const std::filesystem::path& captures) {
     g.tick(.82);check(g.openingPhase()==3,"Packet input stayed locked");capture(L"first-packet.png");
     p.key('1');p.fieldClick(Game::cx(18),250);check(g.sun==100,"Off-lane input spent sun");
     p.key(VK_RETURN);check(g.sun==0 && g.plants[18].kind==Kind::pea,"Keyboard planting failed");
-    p.key('1');check(g.selected==Kind::none,"Packet ignored cooldown");
+    p.key('1');check(g.selected==Kind::none,"Unaffordable packet was preselected");
     SendMessageW(wnd,WM_KILLFOCUS,0,0);double t=g.time;g.tick(1);check(g.time==t && g.paused,"Focus pause failed");
     p.button(Action::resume);p.key(VK_SPACE);p.button(Action::retry);p.key(VK_SPACE);check(g.sun==100 && g.count(Kind::pea)==0,"Retry failed");
     SetWindowPos(wnd,nullptr,0,0,983,642,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);

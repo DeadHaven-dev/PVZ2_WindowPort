@@ -1,4 +1,5 @@
 """Jurassic Marsh creatures, zombie rigs, and 13.6.3 action properties."""
+import re
 from animation import Animation
 
 JURASSIC_FOES={
@@ -42,7 +43,10 @@ def jurassic_foes_data(fields,res,cpp,clip_cues):
     def emit(key,value,kind="auto"):
         fields.append("constexpr "+kind+" "+key+"="+cpp(value)+";")
     def sounds(name,key):
-        pam=Animation(res.bundle.file(*res.pams[key]))
+        raw=res.bundle.file(*res.pams[key])
+        pam=Animation(raw)
+        lower=re.findall(rb"playsample..(Play_[a-zA-Z_0-9]+)",raw)
+        pam.samples.extend((i,s.decode()) for i,s in zip(pam.commands.get("playsample",[]),lower,strict=True))
         cues.extend([name+"/"+label,t,event] for label,t,event in clip_cues(pam))
     for name in JURASSIC_FOES:
         sounds(name,types[name]["PopAnim"])

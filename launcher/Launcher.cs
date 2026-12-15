@@ -26,7 +26,7 @@ sealed class Launcher : Form {
     readonly ProgressBar progress=new ProgressBar();
     readonly TextBox output=new TextBox();
     readonly Panel detail=new Panel();
-    readonly Button action, rebuild, logButton, folder;
+    readonly Button action, rebuild, logButton, folder, uninstall;
     readonly Label headline, note, state;
     Toolchain tools;
     bool busy,playing,modernSelection=true;
@@ -74,12 +74,14 @@ sealed class Launcher : Form {
         headline=Write(this,"Checking local installation…",34,414,860,32,13,Color.White,true);
         note=Write(this,"",35,447,866,28,10,Pale);
         progress.SetBounds(36,486,868,6);Controls.Add(progress);
-        logButton=Make(this,"Build log",36,523,154,50);logButton.Click+=delegate{ToggleLog();};
-        folder=Make(this,"Game folder",202,523,188,50);
+        logButton=Make(this,"Build log",36,523,118,50);logButton.Click+=delegate{ToggleLog();};
+        folder=Make(this,"Game folder",164,523,145,50);
         folder.Click+=delegate{Process.Start("explorer.exe",Q(Path.GetDirectoryName(Game)));};
-        rebuild=Make(this,"Rebuild",402,523,164,50);
+        rebuild=Make(this,"Rebuild",319,523,142,50);
         rebuild.Click+=async delegate{if(PlayInstalled)Play();else await Build();};
-        action=Make(this,"Checking…",578,523,326,50,true);action.Enabled=false;
+        uninstall=Make(this,"Uninstall",471,523,127,50);
+        uninstall.Click+=async delegate{await UninstallGame();};
+        action=Make(this,"Checking…",608,523,296,50,true);action.Enabled=false;
         action.Click+=async delegate{if(offers.ContainsKey(VersionId))await Build(true);else if(File.Exists(Game))Play();else await Build();};
         detail.Bounds=new Rectangle(36,201,868,203);detail.BackColor=PanelColor;Controls.Add(detail);
         output.SetBounds(12,10,844,183);output.Multiline=true;output.ReadOnly=true;output.ScrollBars=ScrollBars.Both;
@@ -253,6 +255,7 @@ sealed class Launcher : Form {
             files[i].Text=File.Exists(paths[i])?Path.GetFileName(paths[i]):i==0?"Select your Android application":"Select your matching expansion";
             tips.SetToolTip(files[i],paths[i]);browse[i].Enabled=!busy;
         }
+        uninstall.Visible=ready;uninstall.Enabled=ready&&!checking&&!busy;
         rebuild.Visible=ready;rebuild.Enabled=!busy && tools!=null && both;folder.Visible=ready;
         action.Enabled=!busy && (ready || (tools!=null && both));
         checkUpdates.Enabled=!checking&&!busy;
@@ -288,6 +291,40 @@ sealed class Launcher : Form {
         busy=false;RefreshHome();Log(ex.Message);
         Status("Setup needs attention",ex.Message,0);
         if(!detail.Visible)ToggleLog();
+    }
+    static void RemoveGame(string exe){
+        if(!File.Exists(exe))return;
+        var dir=new DirectoryInfo(Path.GetDirectoryName(exe));
+        for(var d=dir;d!=null&&!String.Equals(d.FullName,Root.TrimEnd('\\'),StringComparison.OrdinalIgnoreCase);d=d.Parent)
+            if((d.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("Cannot uninstall through a linked folder.");
+        var content=new DirectoryInfo(Path.Combine(dir.FullName,"content"));
+        if(content.Exists&&(content.Attributes&FileAttributes.ReparsePoint)!=0)
+            throw new IOException("Cannot uninstall linked game content.");
+        File.Delete(exe);
+        if(dir.Parent.Name!="build-13.6.3"||!content.Exists)return;
+        string manifest=Path.Combine(content.FullName,"audio.tsv");
+        File.Delete(Path.Combine(content.FullName,"art.pak"));
+        if(File.Exists(manifest)){
+            foreach(string line in File.ReadLines(manifest)){
+                string name=line.Split('\t')[0];
+                if(Regex.IsMatch(name,@"\A[A-Za-z0-9_-]+\z"))
+                    File.Delete(Path.Combine(content.FullName,name+".wav"));
+            }
+            File.Delete(manifest);
+        }
+    }
+    async Task UninstallGame(){
+        if(busy||checking||!File.Exists(Game))return;
+        string version=VersionId,active=Game,local=Path.Combine(Root,GamePath(version));
+        if(MessageBox.Show(this,"Uninstall PvZ2 "+version+" from this launcher?\n\nThis removes the active game and its local base copy. Your profiles, APK, OBB, launcher and build cache stay on this PC.",
+            "Uninstall game",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+        busy=true;RefreshHome();Status("Uninstalling game","Keeping your profiles and original files.",0);
+        try{
+            await Task.Run(()=>{RemoveGame(local);if(active!=local)RemoveGame(active);});
+            offers.Remove(version);
+        }catch(Exception e){
+            MessageBox.Show(this,"Close the game and try again.\n\n"+e.Message,"Uninstall incomplete",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+        }finally{busy=false;RefreshHome();}
     }
     void Play(){
         try{

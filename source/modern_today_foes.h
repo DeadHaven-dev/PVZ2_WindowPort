@@ -3,9 +3,8 @@ void todayCues(const Enemy& e,double before,double after){
     auto& id=e.b->id;
     if(!id.starts_with("modern_")&&id!="tutorial_gargantuar"&&id!="west_bull_veteran")return;
     string key=e.key();
-    double len=duration(key),t=fmod(max(0.,before),len),end=t+after-before;
-    for(auto& cue:todayFoeCues)
-        if(((t<=cue.time&&cue.time<end)||cue.time+len<end)&&key==cue.clip)audio.play(cue.event);
+    bool loop=!e.dead&&(e.action.empty()||e.action=="run");
+    playFoeCues(todayFoeCues,key,before,after,loop?duration(key):0);
 }
 void initTodayEnemy(Enemy& e){
     if(e.b->id=="modern_allstar")e.rate*=starRunningSpeedScale/e.b->speed;
@@ -168,7 +167,6 @@ bool todayAction(Enemy& e){
     }
     if(id!="tutorial_gargantuar")return false;
     if(e.action.empty()){
-        if(e.time<=dt&&e.skill>=7-dt)audio.play("Play_Zomb_Tutorial_Gargantuar_Mvmt_Idle");
         if(!e.released&&e.hp<=todayThrowHP*e.b->hp&&e.x>leftX+(todayMinPosXThrowImp-200)*cw/64){
             e.perform("fire");return true;
         }

@@ -44,7 +44,8 @@ struct Mech {
         return script->art.width?x+script->art.dx(195):x;
     }
     string music()const{
-        if(redux&&!phase)return "modernBossMusic";
+        // Each rematch uses its arena's StageModule and MusicSuffix.
+        // The concert runs on MusicalJams instead of Zomboss_Wave_1.
         if(concert())return "eighties";
         if(phase)return "bossMusic"+to_string(phase+1);
         if(shark())return "bossMusic";

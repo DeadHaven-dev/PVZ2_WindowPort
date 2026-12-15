@@ -10,6 +10,22 @@
     // Newest first. Each update has its own page in the hammer menu.
     static constexpr Update updates[]={
 #if defined(PVZ_JOINED) || defined(PVZ_MODERN)
+        {L"Dec 15, 2026  \u00b7  Packets from home",{{
+            L"World colors",L"Each plant brings its own world's seed packet to the lawn. Premium plants keep their gold trim when picked."},{
+            L"Room to grow",L"Scroll through five full-size packets per row. Portraits and costs line up in the tray. Bowling Bulbs sit centered on the conveyor."},{
+            L"Quiet in the tomb",L"Fast hits still knock on the coffin. The Pharaoh only calls out occasionally, and his voice no longer repeats over itself."}}},
+        {L"Dec 15, 2026  \u00b7  Ready to plant",{{
+            L"Pick a packet early",L"Click a recharging packet or press its number. It stays selected until you plant, switch or cancel. You still need enough sun."},{
+            L"Put out the torch",L"Iceberg Lettuce freezes an Explorer before he can burn it. His torch stays out when he thaws."},{
+            L"Going underground",L"Protect Grave Buster as he sinks the grave. Zombies can eat him before he finishes."}}},
+        {L"Dec 15, 2026  \u00b7  World stamps",{{
+            L"Fill your album",L"Crack pi\u00f1atas for coins and plant stamps. Open World stamps on the map to see which days fill a set and earn bonus coins."},{
+            L"On tour",L"Dave and Penny get closer. Egypt shows one pepper. Listen for new zombie voices, special battle tracks and a quieter conveyor."},{
+            L"Start fresh",L"Choose Reset Progress in Options. Pick one player, then confirm or cancel. Your other two players keep their progress."}}},
+        {L"Dec 15, 2026  \u00b7  Through the time portal",{{
+            L"Worlds in motion",L"Drag the islands, use the arrows or pick a dot. Each world has its own sky and drifting effects around the animated time portal."},{
+            L"Plan your next trip",L"Check the peppers for difficulty. Choose Preview or Review to see the lawn, featured plants and what you need to unlock the world."},{
+            L"Sounds of time travel",L"Listen for the wind between worlds and new sounds as the map opens up. Sharktronic Submarine's fin now twangs and splashes."}}},
         {L"Dec 14, 2026  \u00b7  Victory on the lawn",{{
             L"Pick up your prize",L"Click the reward where it lands. Watch it zoom in as your unused mowers turn into coins, then see what you earned."},{
             L"Catch a bouncing leaf",L"Plant Food drops match a regular sun in size. Catch them mid-bounce or wait for them to land. Plants, zombies and effects use sharper art."},{

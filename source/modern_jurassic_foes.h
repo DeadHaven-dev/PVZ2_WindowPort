@@ -9,9 +9,8 @@ struct Dino {
     string key()const{return id+"/"+clip;}
 };
 vector<Dino> dinos;
-void jurassicSounds(const string& key,double from,double till){
-    double len=duration(key),t=fmod(max(0.,from),len),end=t+till-from;
-    for(auto& cue:jurassicCues)if((t<=cue.time&&cue.time<end||cue.time+len<end)&&key==cue.clip)audio.play(cue.event);
+void jurassicSounds(const string& key,double from,double till,bool loop=false){
+    playFoeCues(jurassicCues,key,from,till,loop?duration(key):0);
 }
 void drawDinos(int row,bool flying){
     for(auto& d:dinos)if(flying?d.id=="ptero"&&d.clip!="enter_idle"&&!d.clip.starts_with("idle"):
@@ -254,7 +253,7 @@ void jurassicTick(){
             d.id=="ankylo"?ankyloExitSpeedup:d.id=="ptero"?pteroExitSpeedup:tyrannoExitSpeedup;
         double prev=d.time;
         d.time+=dt*speed;d.cool-=dt;d.age+=dt;
-        jurassicSounds(key,prev,d.time);
+        jurassicSounds(key,prev,d.time,d.clip.starts_with("walk_"));
         if(d.leaving&&d.id!="raptor")continue;
         bool done=d.time>=track->duration();
         bool strike=!d.acted&&track->trigger>=0&&d.time>=track->release();
@@ -269,14 +268,15 @@ void jurassicTick(){
 }
 bool jurassicAction(Enemy& e){
     auto& id=e.b->id;
-    if(id=="dino_bully"||id=="dino_gargantuar")jurassicSounds(e.key(),e.time-dt,e.time);
+    double before=e.time-dt;
+    if(e.stampede&&!e.eating&&e.action.empty())e.time+=dt*1.5;
+    if(id=="dino_bully"||id=="dino_gargantuar")jurassicSounds(e.key(),before,e.time,e.action.empty());
     if(id=="dino_imp"&&e.action=="fly"&&e.landing>0){
         double f=min(1.,e.time/e.landing);
         e.x=e.impFrom+(e.impTo-e.impFrom)*f;
         if(f>=1)e.perform("land");
         return true;
     }
-    if(e.stampede&&!e.eating&&e.action.empty())e.time+=dt*1.5;
     if(id!="dino_gargantuar")return false;
     if(e.action.empty()){
         if(!e.released&&e.hp<=e.b->hp*dinoThrowHP&&e.x>leftX+(dinoMinPosXThrowImp-200)*cw/64){

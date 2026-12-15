@@ -37,7 +37,14 @@ def lost_foes_data(fields,res,cpp,clip_cues):
         assert set(clips)<=pam.main[1].keys()
         lower=re.findall(rb"playsample..(Play_[a-zA-Z_0-9]+)",raw)
         pam.samples.extend((i,s.decode()) for i,s in zip(pam.commands.get("playsample",[]),lower,strict=True))
-        cues=[cue for cue in clip_cues(pam) if cue[0] in clips]
+        samples=clip_cues(pam)
+        cues=[cue for cue in samples if cue[0] in clips]
+        if name=="lostcity_excavator":
+            # Both deaths end on the same pose. The death sample is on
+            # the one-frame particle marker just beyond the visible clip.
+            end=next(sound for clip,_,sound in samples if clip=="particles")
+            for clip,stop in (("die_shovel","die"),("die","particles")):
+                cues.append([clip,(pam.main[1][stop]-pam.main[1][clip])/pam.fps,end])
         if cues:emit(name+"Cues[]",cues,"BossCue")
         for cmd,clip in (("laser_on","attack"),("use_shovel","shovel_attack"),("tent_intro","land"),("spawn_basic","die_bug")):
             if cmd in pam.commands:

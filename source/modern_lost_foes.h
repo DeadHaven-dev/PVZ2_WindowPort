@@ -9,10 +9,11 @@ void initLostEnemy(Enemy& e){
     if(id=="lostcity_crystalskull")e.skill=0;
 }
 void lostCues(const Enemy& e,double before,double after){
+    if(e.silhouette)return;
     auto play=[&](const auto& cues){
         auto key=e.key();string_view clip(key);clip.remove_prefix(e.b->id.size()+1);
-        double len=duration(key),t=fmod(max(0.,before),len),end=t+after-before;
-        for(auto& cue:cues)if(clip==cue.clip&&((t<=cue.time&&cue.time<end)||cue.time+len<end))audio.play(cue.event);
+        bool loop=!e.dead&&(e.action.empty()||e.action=="hang_eat");
+        playFoeCues(cues,clip,before,after,loop?duration(key):0);
     };
     auto& id=e.b->id;
     if(id=="lostcity_bug")play(lostcity_bugCues);
@@ -20,7 +21,9 @@ void lostCues(const Enemy& e,double before,double after){
     else if(id=="lostcity_crystalskull")play(lostcity_crystalskullCues);
     else if(id=="lostcity_jane")play(lostcity_janeCues);
     else if(id=="lostcity_lostpilot")play(lostcity_lostpilotCues);
-    else if(id=="lostcity_gargantuar")play(lostcity_gargantuarCues);
+    else if(id=="lostcity_gargantuar"){
+        play(lostcity_gargantuarCues);
+    }
     else if(id=="lostcity_impporter")play(lostcity_impporterCues);
     else if(id=="lostcity_relichunter")play(lostcity_relichunterCues);
 }

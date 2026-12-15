@@ -16,7 +16,10 @@ struct LawnArt {
 };
 struct Seed {string id;double cost,hp,recharge,initial,lo,hi,arm,damage,speed,rapid,suns,dx,dy;BodyRect adjust{},trigger{};LawnArt art{};};
 struct Footprint {int w,h,cw,ch,x,y;};
-struct Breed {string id;double hp,armor,speed,dps,points,gear;BodyRect hit,attack;string eatSound;bool canCarryFood=true;Footprint street;LawnArt art{};double speedVariance;bool magnetic;double hypnoX=0,hypnoY=63;};
+struct Breed {string id;double hp,armor,speed,dps,points,gear;BodyRect hit,attack;string eatSound;bool canCarryFood=true;Footprint street;LawnArt art{};double speedVariance;bool magnetic;double hypnoX=0,hypnoY=63;
+    bool impVoice=false;
+    const char *idleCue="",*damageCue="",*ashCue="",*shockCue="";
+};
 struct StreetPlan {double out,back;bool skip;int blocked[10];vector<string> lineup;};
 struct EarlyGiant {
     const char* imp;double dx,z,apex,flight;int target;
@@ -24,6 +27,7 @@ struct EarlyGiant {
 };
 struct Cell {int c,r;};
 struct CannonBonus {int kills,multiplier;const char* cue;};
+struct UniverseIcon {const char* image;int difficulty,x,y;bool night;};
 struct MapMotion {double delayMin,delayMax;bool afterBoss;vector<const char*> clips;};
 struct Island {
     int world;const char* key;double x,y,degrees;bool flip;double sx,sy;int depth;double rate;int motion;
@@ -130,6 +134,7 @@ struct SunRule {int value;double scale,radius;};
 struct LootRule {int kind,lo,hi,period;};
 struct VictoryTiming {double drop,smallScale,full,bump,span;};
 struct CoinShower {int count;double start,gap,height,dx,rise,time,flight,delay;};
+struct PacketArt {const char* frame;float x,y;int frameY;bool premium;};
 #include "campaign.h"
 
 WorldStats worldStats(int world,const Clears& wins){
@@ -199,7 +204,7 @@ struct Enemy {
     int number,row;const Breed* b;double x,hp,armor,delay,rate;
     double time=0,freeze=0,bite=0,skill=7,flash=0;
     bool food=false,eating=false,dead=false,buttered=false;
-    bool silhouette=false;
+    bool silhouette=false,introduced=false;
     int coin=0;
     int speedPotions=0,powerPotions=0;
     string action;bool acted=false;
@@ -378,7 +383,7 @@ struct Effect {
     }
 };
 struct Grave {
-    int c,r;double hp=graveHP,timer=0,age=0;int kind=0;double slide=0,rest=0;int wear=1;
+    int c,r;double hp=graveHP,timer=0,age=0;int kind=0;double slide=0,rest=0;int wear=1;bool eaten=false;
     int damageStage()const{return clamp(int((graveHP-hp)*graveStates/graveHP),0,graveStates-1);}
 };
 enum class Page {Title,News,Worlds,Days,Zone,Chooser,Play,Paused,Won,Lost};
@@ -427,6 +432,10 @@ struct Game:Paint {
         if(SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,0,dir))){
             save=oldProgressFile(dir,slot);
             skippedTutorial=importClears(save,done,&pinatas,&host.wallet,&zones);
+            if(int coins=payStampSets(pinatas)){
+                host.wallet.balance=min(100000000,host.wallet.balance+coins);
+                saveProgress();
+            }
         }
     }
     bool firstClear=false;
@@ -456,13 +465,32 @@ struct Game:Paint {
         auto clip=s.world+s.musicType;
         return audio.clips.contains(clip)&&audio.clips.contains(clip+"Win")?clip:s.world;
     }
+    string preGameMusic()const{
+        auto& s=stage();
+        if(s.boss)return ""; // All boss definitions set LoadDefaultMusic=false.
+        auto cue=battleMusic();
+        // PreGame switch 0x15483d56 stays on the level track for these modes.
+        if(!world||world==8||cue!=s.world)return cue;
+        return s.world+"PreGame";
+    }
+    string resultMusic(bool won)const{
+        auto& s=stage();
+        if(s.boss){
+            if(won)return boss.concert()?"eightiesWin":"bossWin";
+            // Set_Switch_Zomboss_Lose uses a separate world table (923164207).
+            if(boss.ice())return "egyptLoss";
+            if(boss.shark())return "tutorialLoss";
+            if(boss.rex())return "dinoBossLoss";
+        }
+        if(!won)return s.world+"Loss";
+        return world?battleMusic()+"Win":"";
+    }
     void finish(bool win){
         endPower();stopStory();resetAssist();
         if(win&&!objectivesMet())win=false;
         firstClear=false;showingPrize=false;prizeTime=-1;
         page=win?Page::Won:Page::Lost;audio.track("");
-        if(!win)audio.track(audio.clips.contains(stage().world+"Loss")?stage().world+"Loss":"loss");
-        else audio.track(stage().boss?"bossWin":world>=1&&world<=11?battleMusic()+"Win":"win");
+        audio.track(resultMusic(win));
         if(inZone){zoneResult(win);fast=false;return;}
         settleCoins(win);
         if(!win)return;
@@ -516,10 +544,10 @@ struct Game:Paint {
     static constexpr float beltBottom=foodTop-1, beltStart=87, beltStep=(beltBottom-beltStart-1)/beltSlots;
     double beltOffset=0;
     vector<double> beltPositions;
-    float packetStep()const{return stage().belt?beltStep:min(75.f,586.f/max(1,int(deck.size())));}
+    float packetStep()const{return stage().belt?beltStep:min(75.f,(beltBottom-98-3)/max(1,int(deck.size())));}
     float packetWidth()const{return packetStep()*119/75;}
     float packetY(int j)const{
-        return j<beltPositions.size()?float(beltPositions[j]):beltStart+j*packetStep();
+        return j<beltPositions.size()?float(beltPositions[j]):(stage().belt?beltStart:98.f)+j*packetStep();
     }
     bool boostedPacket(int k)const{
         auto& s=stage();
@@ -610,7 +638,8 @@ struct Game:Paint {
                 double less=b.h*(1-violetScale(e));
                 b.y=int(b.y+less);b.h=int(b.h-less);
             }
-            if((id=="iceage_dodo"&&e.action.starts_with("fly_"))||id=="future_jetpack"||id=="future_jetpack_disco"){
+            if((id=="iceage_dodo"&&e.action.starts_with("fly_"))||
+               ((id=="future_jetpack"||id=="future_jetpack_disco")&&e.action=="up_idle")){
                 b.y-=80;b.h+=80;
             }
         }else if(id=="beach_surfer"&&!e.released)b.x+=int(boardSurfboardAttackRectOffsetX);
@@ -621,6 +650,11 @@ struct Game:Paint {
     static BodyRect plantZone(const Plant& p){
         auto b=seeds[p.k].adjust;
         return {232+64*p.c-25+b.x,222+76*p.r-64+b.y,51+b.w,64+b.h};
+    }
+    static void freezeLettuce(Enemy& e,double duration){
+        e.freeze=max(e.freeze,duration);
+        e.buttered=false;
+        if(e.b->id=="explorer")e.doused=true;
     }
     static bool triggered(const Plant& p,const Enemy& e){
         auto b=seeds[p.k].trigger;
@@ -671,6 +705,7 @@ struct Game:Paint {
     void plant(int c,int r,int k){
         if(k!=65&&k!=15&&c>=0&&c<9&&r>=0&&r<5)fallen[c][r]=0;
         plants.push_back(makePlant(c,r,k));
+        if(k==11)audio.play("Play_GraveBusterChomp");
     }
     Plant* at(int c,int r,bool pad=false){
         for(auto& p:plants)if(p.hp>0&&p.c==c&&p.r==r&&(p.k==15)==pad)return &p;
@@ -739,14 +774,14 @@ struct Game:Paint {
         if(host.gardenUpgrades&&!s.belt&&s.standFood<0&&upgrades.contains("upgrade_starting_sun_lvl1"))sun+=25;
         available.clear();
         page=Page::Play;
-        mower.fill(1400);boss={};lanes={};groan=5;
+        mower.fill(1400);boss={};lanes={};resetZombieSounds();
         resetWaves(0);
         bool demo=s.foodIntro&&!retry&&!done.contains(s.id);
         if(!demo)prepareLawn();
         if(s.choose){
             for(int k:s.deck)if(k<5||s.preset||done.contains(unlockDay[k])||
                 count(s.loans.begin(),s.loans.end(),k))available.push_back(k);
-            audio.track(world==8?"eighties":audio.clips.contains(s.world+"PreGame")?s.world+"PreGame":"space");
+            audio.track(preGameMusic());
             if(host.assist&&s.assistIntro.count&&s.id==foodUnlock&&!done.contains(s.id)){
                 assistStep=AssistStep::Wait;countFrom=host.wallet.balance;return;
             }
@@ -764,7 +799,7 @@ struct Game:Paint {
         if(s.corral)for(int j=0;j<deck.size();++j)beltPositions.push_back(beltStart+j*beltStep);
         if(gallery)enterBattle();
         else{
-            if(!quickEntry)audio.track(world==8?"eighties":audio.clips.contains(s.world+"PreGame")?s.world+"PreGame":"space");
+            if(!quickEntry)audio.track(preGameMusic());
             openChooser();
         }
     }
@@ -825,7 +860,7 @@ struct Game:Paint {
         if(planning)food=min(foodSlots,s.standFood);
         cooldown.clear();for(int k:deck)cooldown.push_back(planning?0:seeds[k].initial*s.mult);
         waveStart=waveEnd=serial;
-        lanes={};resetWaves(s.first);sunTimer=s.drop;beltTimer=0;groan=5;
+        lanes={};resetWaves(s.first);sunTimer=s.drop;beltTimer=0;resetZombieSounds();
         mower.fill(s.hasMowers?371:1400);boss={};sinceFood=0;
         if(inZone){
             auto& z=zones.at(world);
@@ -920,6 +955,7 @@ struct Game:Paint {
         if(foe.origin==8)initNeonEnemy(enemies.back());
         if(foe.origin==10)initBeachEnemy(enemies.back());
     }
+#include "modern_zombie_audio.h"
 #include "modern_ice_foes.h"
 #include "modern_lost_foes.h"
 #include "modern_future_foes.h"
@@ -1090,6 +1126,8 @@ struct Game:Paint {
         double block=bypass?0:min(e.armor,amount);
         e.armor-=block;e.hp-=amount-block;e.flash=.09;
         if(world==11&&block>0)todayArmor(e);
+        if(*e.b->damageCue&&amount>0)audio.play(e.b->damageCue);
+        if(block>0&&e.b->id=="barrelroller")audio.play(e.armor>0?"Play_BarrelHit":"Play_BarrelBreak");
         if(block>0&&e.b->id=="pharaoh")
             audio.play(e.armor>0?"Play_Zomb_Egypt_Pharaoh_Impact_Hit":"Play_Zomb_Egypt_Pharaoh_Impact_Break");
         if(block>0&&e.armor==0&&e.b->id=="barrelroller"){
@@ -1108,7 +1146,9 @@ struct Game:Paint {
         e.dead=true;e.time=0;
         lastDefeatX=e.x;lastDefeatY=cy(e.row);
         if(e.coin)dropCoin(e);
+        if(e.b->id=="pirate_captain_parrot"||e.b->id=="chicken")audio.play("Play_Bird_Explo");
         if(e.b->id=="camel_segment"){
+            audio.play("Play_CamelPanel_Break");
             for(auto& next:enemies)if(next.camelAhead==e.number&&!next.dead){
                 next.camelAhead=0;next.camelPanel=0;
             }
@@ -1116,8 +1156,10 @@ struct Game:Paint {
         if(e.b->id=="ra")releaseRa(e);
         if(e.b->id=="pirate_captain_parrot"&&e.action=="carry")
             if(auto p=at(e.smashColumn,e.row))p->parrotHeight=0;
-        if(e.earlyGiant()&&effect!=DeathFx::Normal)
-            audio.play(effect==DeathFx::Shock?"Play_Zomb_Global_Gargantuar_Mvmt_Shock":"Play_Zomb_Global_Gargantuar_Mvmt_Death_Ash");
+        if(effect!=DeathFx::Normal){
+            auto cue=effect==DeathFx::Shock?e.b->shockCue:e.b->ashCue;
+            if(*cue)audio.play(cue);
+        }
         if(effect!=DeathFx::Normal){
             auto& id=e.b->id;
             bool bird=id=="chicken";
@@ -1379,7 +1421,9 @@ struct Game:Paint {
             &&none_of(effects.begin(),effects.end(),[&](auto& e){return e.id=="goldleaf/attack"&&e.x==cx(c)&&e.y==cy(r)+plantBase;});
         if(k==28)return canThaw(c,r);
         if((world==4||world==11)&&cubeAt(c,r))return false;
-        if(bool(stone(c,r))!=(k==11)||(world==2&&c>=5))return false;
+        auto grave=stone(c,r);
+        if(bool(grave)!=(k==11)||(world==2&&c>=5))return false;
+        if(grave&&(grave->kind>2||(world!=0&&world!=1&&world!=7&&world!=11)))return false;
         if(auto p=at(c,r)){
             if(k==61&&newCelery)return false;
             if(k!=p->k||p->ice>0||p->burst>0)return false;
@@ -1607,7 +1651,7 @@ struct Game:Paint {
         if(k==4||k==6||k==17||k==26){firePult(p);return;}
         if(k==1){produceSun(p,int(sunflowerSun));return;}
         if(k==11){
-            if(auto g=stone(p.c,p.r))g->hp=0;
+            if(auto g=stone(p.c,p.r)){g->hp=0;g->eaten=true;}
             p.hp=0;
             effects.push_back({"busterDirt/idle",x,y,0,0,0,graveDirtFade});
             return;
@@ -1633,7 +1677,7 @@ struct Game:Paint {
             Enemy* hit=nullptr;
             for(auto& e:enemies)if(e.row==p.r&&e.targetable()&&!e.airborne()&&beachCanHit(e,k,false)&&
                 triggered(p,e)&&(!hit||e.x<hit->x))hit=&e;
-            if(hit){hit->freeze=max(hit->freeze,icebergFreeze);hit->buttered=false;}
+            if(hit)freezeLettuce(*hit,icebergFreeze);
             else if(boss.inLane(p.r)&&abs(boss.x-x)<51)boss.chill=boss.rule().chill;
             audio.play("Play_IcebergLettuce_Freeze");return;
         }
@@ -1734,7 +1778,7 @@ struct Game:Paint {
             p.released=true;
             if(p.k==9){
                 if(boss.vulnerable())boss.chill=boss.rule().chill;
-                for(auto& e:enemies)if(e.targetable()&&e.x<=1290){e.freeze=max(e.freeze,icebergFreezeFood);e.buttered=false;}
+                for(auto& e:enemies)if(e.targetable()&&e.x<=1290)freezeLettuce(e,icebergFreezeFood);
             }else if(p.k==10){
                 audio.play("Play_Plant_SnapDragon_Nitro_Fire");snapTiles(p,true);
             }else foodVolley(p);
@@ -1847,10 +1891,10 @@ struct Game:Paint {
         if(p.k>=40){cityGrow(p);return;}
         if(p.k>=28){iceGrow(p);return;}
         if(p.k==11){
-            if(p.age+1e-7>=graveEatTime){fire(p);return;}
+            // GraveEatTime starts after the opening pounce, with the first bite.
+            if(p.anim=="attack1"&&p.time+1e-7>=graveEatTime){fire(p);return;}
             if(p.anim=="attack"&&p.time+1e-7>=duration("gravebuster/attack")){
                 p.anim="attack1";p.time=0;
-                audio.play("Play_GraveBusterChomp");
             }
             return;
         }
@@ -2048,7 +2092,7 @@ struct Game:Paint {
         if(q.k==49)return impactFx(hitMagnifyingGrassPoweredShot,"magHit/animation",x,q.y);
         // The powered cannonball shoves targets until its scripted detonation.
         auto& a=q.k==20?artCannonballDefault:q.art();
-        bool armor=struck&&struck->armor>0&&struck->b->gear;
+        bool armor=struck&&struck->armor>0&&(struck->b->gear||struck->b->id=="pharaoh");
         // The sarcophagus chooses its hit or break sample after blocking damage.
         if(!armor||struck->b->id!="pharaoh"){
             if(armor&&struck->b->id=="poncho")
@@ -2187,17 +2231,15 @@ struct Game:Paint {
         return arc||q.x>1370||(q.speed<0&&q.x<=(boom?q.origin:330));
     }
     void westCues(const Enemy& e,double before){
-        string clip=e.dead?"die":e.action.empty()?(e.eating?"eat":"walk"):e.action;
+        string_view clip=e.dead?"die":e.action.empty()?(e.eating?"eat":"walk"):string_view(e.action);
         auto play=[&](auto& cues){
-            double len=duration(e.key()),t=fmod(before,len);
-            for(auto& cue:cues)if(clip==cue.clip&&
-                ((cue.time+1e-8>=t&&cue.time+1e-8<t+(e.time-before))||cue.time+len+1e-8<t+(e.time-before)))audio.play(cue.event);
+            playFoeCues(cues,clip,before,e.time,!e.dead&&e.action.empty()?duration(e.key()):0);
         };
         if(e.b->id=="west_bull")play(bullCues);
         else if(e.b->id=="egypt_gargantuar")play(egyptGargCues);
         else if(e.b->id=="pirate_gargantuar")play(pirateGargCues);
         else if(e.b->id=="mummy")play(mummyCues);
-        else play(gargCues);
+        else if(e.b->id=="cowboy_gargantuar")play(gargCues);
     }
     bool westAction(Enemy& e){
         auto& id=e.b->id;
@@ -2232,8 +2274,7 @@ struct Game:Paint {
                         }
                     }else if(e.action=="fire"){
                         e.perform("cannon_fire");e.released=true;++e.impsPending;
-                        if(id=="cowboy_gargantuar")audio.play("Play_Zomb_WildWest_Gargantuar_Mvmt_Attack_Swing");
-                    }else e.perform("");
+                        }else e.perform("");
                 }
                 return true;
             }
@@ -2319,9 +2360,31 @@ struct Game:Paint {
         effects.push_back({world==4?"snowFront/outro":"stormFront/outro",e.x,foot});
         e.stormGoal=e.time=0;
     }
+    Plant* mealTarget(const Enemy& e){
+        auto& id=e.b->id;
+        Plant* meal=nullptr;
+        const auto mouth=zone(e,true);
+        // Grave Buster is consumable (300 HP). A bite targets the plant,
+        // leaving the stone and its reward intact until the chew completes.
+        if(id!="piano")for(auto& p:plants)if(p.r==e.row&&p.hp>0&&p.k!=12&&p.k!=75&&p.k!=37){
+            if((world==10||world==11)&&(isOctopus(p.c,p.r)||(p.k==15&&at(p.c,p.r))))continue;
+            if(p.wizard)continue;
+            // The lit torch reaches beyond Iceberg's trigger rectangle.
+            // Step into the trap so it can fire on its own animation marker.
+            if(id=="explorer"&&p.k==9&&(!e.doused||p.burst>0||p.anim=="attack"))continue;
+            if((p.k==89&&p.anim=="attack")||(p.k==90&&p.anim=="unwrap")||(p.k>=84&&p.burst>0))continue;
+            if(p.k==51||p.k==53||p.k==69||p.k==72||(p.k==71&&p.anim=="attack")||p.anim=="projector_idle"||p.anim=="die"||neonHidden(p))continue;
+            if(p.k==43||p.k==45||(p.k==47&&p.burst>0))continue;
+            if(p.k==36||p.k==28||p.k==31||p.k==33||(p.k==37&&p.anim=="special2"))continue;
+            if(p.k==18&&(p.anim=="attack"||p.anim=="idle3"||p.burst>0)&&!e.airborne())continue;
+            if(mouth.overlaps(plantZone(p))&&(!meal||(e.reverse?meal->c>p.c:meal->c<p.c)))meal=&p;
+        }
+        return meal;
+    }
     void walk(Enemy& e,vector<pair<int,double>>& parrots){
         if(e.delay>0){e.delay=e.delay<=dt+1e-9?0.:e.delay-dt;return;}
         if(e.dead){
+            if(e.silhouette){e.time+=dt;return;}
             if(e.origin==11||e.b->id=="west_bull_veteran")todayCues(e,e.time,e.time+dt);
             if(e.origin==6)futureCues(e,e.time,e.time+dt);
             if(e.origin==7)darkCues(e,e.time,e.time+dt);
@@ -2336,12 +2399,19 @@ struct Game:Paint {
             }
             if(e.time==0&&e.b->id=="cannon")audio.play("Play_Zomb_Pirate_Imp_Mvmt_Cannon_Death");
             e.time+=dt;
-            if(!e.silhouette&&(e.earlyGiant()||e.b->id=="mummy"))westCues(e,e.time-dt);
+            if(e.earlyGiant()||e.b->id=="mummy")westCues(e,e.time-dt);
+            if(e.b->id=="seagull")gullSounds(e);
             return;
+        }
+        if(!e.introduced){
+            e.introduced=true;
+            if(*e.b->idleCue)audio.play(e.b->idleCue);
+            if(e.b->id=="poncho")audio.play("Play_Zomb_WildWest_Pancho_Vox");
+            if(e.b->id=="swashbuckler")audio.play("Play_Swashbucklers_Swing");
         }
         if(e.flick.time>0){moveFlick(e);return;}
         if(lesson==Lesson::Banana){e.time+=dt;return;}
-        if(gallery){flyGull(e);return;}
+        if(gallery){flyGull(e);if(!e.dead&&e.flightD>=0)gullSounds(e);return;}
         if((e.poison>0||e.shrink>0)&&todayStatus(e))return;
         if(e.emerge>0){
             if(!e.fromGround&&e.emerge==.5){splash(clamp(int((e.x-leftX)/cw),0,8),e.row);audio.play("Play_Zombie_Splash");}
@@ -2422,12 +2492,6 @@ struct Game:Paint {
         if(e.origin==9&&jurassicAction(e)){if(!e.dead)checkMower(e);return;}
         if(e.origin==5&&lostAction(e)){if(!e.dead)checkMower(e);return;}
         if(e.origin==3||id=="egypt_gargantuar"||id=="pirate_gargantuar"){
-            if(e.time<=dt&&e.skill>=7-dt&&e.action.empty()){
-                if(id=="poncho")audio.play("Play_Zomb_WildWest_Pancho_Vox");
-                if(id=="cowboy_gargantuar")audio.play("Play_Zomb_WildWest_Gargantuar_Mvmt_Idle");
-                if(id=="egypt_gargantuar")audio.play("Play_Zomb_Egypt_Gargantuar_Mvmt_Idle");
-                if(id=="pirate_gargantuar")audio.play("Play_Zomb_Pirate_Gargantuar_Mvmt_Idle");
-            }
             if(westAction(e)){if(!e.dead)checkMower(e);return;}
         }
         if(id=="prospector"&&!e.doused){
@@ -2460,7 +2524,11 @@ struct Game:Paint {
             if(!e.reverse&&e.skill<=0){e.perform("blastoff");return;}
             if(!e.reverse&&e.time<=dt&&!e.eating)audio.play("Play_Prospector_Sizzle");
         }
-        if(id=="pirate_captain_parrot"){flyParrot(e);return;}
+        if(id=="seagull")gullSounds(e);
+        if(id=="pirate_captain_parrot"){
+            if(parrotFlap<=0){audio.play("Play_Parrot_WingFlap");parrotFlap=duration(e.key());}
+            flyParrot(e);return;
+        }
         if(id=="barrelroller"&&e.armor>0){
             for(auto& p:plants)if(p.hp>0&&p.r==e.row&&abs(e.x-38-cx(p.c))<=cw*.53&&p.k!=15){
                 if(find(std::begin(PlantsWhichBreakBarrelOnCollision),std::end(PlantsWhichBreakBarrelOnCollision),seeds[p.k].id)!=std::end(PlantsWhichBreakBarrelOnCollision)){
@@ -2543,6 +2611,7 @@ struct Game:Paint {
             if(!e.acted&&e.time>=track->release()){
                 e.acted=true;
                 if(e.action=="power"&&id=="tomb_raiser"){
+                    audio.play("Play_TombRaiser_Throw");
                     int start=pick(5);
                     for(int i=0;i<5;++i){
                         int c=3+(start+i)%5;
@@ -2575,7 +2644,7 @@ struct Game:Paint {
                 else e.skill=pirate_captainParrotRetryCooldown;
             }
             if(id=="tomb_raiser"&&e.shotsFired<tomb_raiserAmmo){
-                e.skill=tomb_raiserTimeBetweenRaisings;e.perform("power");
+                e.skill=tomb_raiserTimeBetweenRaisings;e.perform("power");audio.play("Play_TombRaiser_Puke");
             }
             if(!e.action.empty())return;
         }
@@ -2592,18 +2661,7 @@ struct Game:Paint {
             int prev=e.row;e.row=clamp(e.row+(t.id.starts_with("slider_up")?-1:1),0,4);
             e.slide=rh*(prev-e.row);audio.play("Play_Amb_IceAge_TileSlider_Start");break;
         }
-        Plant* meal=nullptr;
-        const auto mouth=zone(e,true);
-        if(id!="piano")for(auto& p:plants)if(p.r==e.row&&p.hp>0&&p.k!=12&&p.k!=11&&p.k!=75&&p.k!=37){
-            if((world==10||world==11)&&(isOctopus(p.c,p.r)||(p.k==15&&at(p.c,p.r))))continue;
-            if(p.wizard)continue;
-            if((p.k==89&&p.anim=="attack")||(p.k==90&&p.anim=="unwrap")||(p.k>=84&&p.burst>0))continue;
-            if(p.k==51||p.k==53||p.k==69||p.k==72||(p.k==71&&p.anim=="attack")||p.anim=="projector_idle"||p.anim=="die"||neonHidden(p))continue;
-            if(p.k==43||p.k==45||(p.k==47&&p.burst>0))continue;
-            if(p.k==36||p.k==28||p.k==31||p.k==33||(p.k==37&&p.anim=="special2"))continue;
-            if(p.k==18&&(p.anim=="attack"||p.anim=="idle3"||p.burst>0)&&!e.airborne())continue;
-            if(mouth.overlaps(plantZone(p))&&(!meal||(e.reverse?meal->c>p.c:meal->c<p.c)))meal=&p;
-        }
+        Plant* meal=mealTarget(e);
         if((world==9||world==11)&&meal)e.stampede=false;
         if(world==11&&meal&&todayMeal(e,*meal))return;
         if(e.earlyGiant()){
@@ -2714,6 +2772,9 @@ struct Game:Paint {
                 e.id=e.actor==&snapPivot?string("breath/")+snapLoop:string("snapFlare/")+snapFoodLoop;
                 e.age-=first;e.lifetime-=first;
             }
+            // ZOMBOSS_LOSTCITY_SANDBAG.PAM begins hit on frame 6 and posts impact on 7.
+            if(e.id=="sandbag/hit" && e.age-dt+1e-8<1./30 && e.age+1e-8>=1./30)
+                audio.play("Play_Zomb_LostCity_Zomboss_Sandbag_Impact");
             // Sun Bean's two samples are on frames 1 and 35 of the overlay.
             if(e.id=="beanSun/animation"){
                 int tick=int(e.age*60+.5);
@@ -2775,7 +2836,7 @@ struct Game:Paint {
         for(auto& c:cooldown)c=tickPacket(c);
         if(s.belt){
             beltTimer-=dt;
-            if(!audio.conveyor&&audio.effectsEnabled)audio.play("Play_ConveyorBelt_LP",.38f);
+            if(!audio.conveyor&&audio.effectsEnabled)audio.play("Play_ConveyorBelt_LP",.285f);
             if(beltTimer<=1e-8&&deck.size()<beltSlots&&!s.delays.empty()){
                 vector<double> weights;
                 for(size_t i=0;i<s.packets.size();++i){
@@ -2853,15 +2914,7 @@ struct Game:Paint {
                 }else sendWave();
             }
         }
-        if(!enemies.empty()&&(groan-=dt)<=0){
-            if(world==1)fx("egyptGroan",10);else if(world==2)fx("pirateGroan",5);else if(world==3)fx("cowboyGroan",8);
-            else if(world==10)fx("beachGroan",23);
-            else if(world==9)fx("dinoGroan",19);
-            else if(world==7)fx("darkGroan",9);
-            else if(world==6)fx("futureGroan",10);
-            else if(world==5)fx("lostcityGroan",15);else fx("groan",5);
-            groan=uniform_real_distribution<double>(6,13)(audio.soundRng);
-        }
+        zombieSounds();
         if(world==7)nightTick();
         if(world==8||world==11)neonFoesTick();
         if(world==9||!dinos.empty())jurassicTick();
@@ -2963,7 +3016,7 @@ struct Game:Paint {
         }
         erase_if(enemies,[&](auto& e){return e.dead&&e.time>=duration(e.key());});
         erase_if(graves,[&](auto& g){
-            if(g.kind==0&&(world==0||world==1||world==11)&&g.hp<graveHP){
+            if(!g.eaten&&g.kind==0&&(world==0||world==1||world==11)&&g.hp<graveHP){
                 int wear=g.damageStage();
                 if(g.hp<=0)shotSound("Play_Zomb_Egypt_Grave_Crumble");
                 if(wear>=g.wear){

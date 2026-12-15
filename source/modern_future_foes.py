@@ -3,6 +3,7 @@ from animation import Animation
 
 
 MECH = "idle walk eat die stun_start stun_idle stun_end"
+JETPACK = ("walk eat die idle enter fly_up up_idle fly_down",137)
 FUTURE_FOES = {
     "mech_cone": (MECH,150),
     "football_mech": (MECH,155),
@@ -10,7 +11,8 @@ FUTURE_FOES = {
     "future_protector": (MECH+" shield_start shield_idle shield_end",145),
     "future_gargantuar": (MECH+" smash_left smash_right fire cannon_fire laser_start laser_idle laser_end",222),
     "future_imp": (MECH+" fall drop impact idle_ball2 transition",87),
-    "future_jetpack_disco": ("idle walk eat enter die",137),
+    "future_jetpack": JETPACK,
+    "future_jetpack_disco": JETPACK,
 }
 
 
@@ -42,7 +44,7 @@ def future_foes_data(fields,res,cpp,clip_cues):
         fields.append(f"constexpr {kind} {key}="+cpp(value)+";")
     def stats(name):
         return props[types[name]["Properties"][5:].split("@")[0]]
-    for name,(labels,_) in {**FUTURE_FOES,"future_jetpack":FUTURE_FOES["future_jetpack_disco"]}.items():
+    for name,(labels,_) in FUTURE_FOES.items():
         pam=Animation(res.bundle.file(*res.pams[types[name]["PopAnim"]]))
         clips=labels.split()
         assert set(clips)<=pam.main[1].keys()
@@ -66,7 +68,7 @@ def future_foes_data(fields,res,cpp,clip_cues):
             emit("futureEye[][2]",eye,"double")
             emit("futureEyeIdle",pam.main[1]["laser_idle"]-start)
             emit("futureEyeEnd",pam.main[1]["laser_end"]-start)
-        for clip,sound in (("die","Death"),("stun_start","Deactivate"),("stun_end","Activate"),("enter","Walk")):
+        for clip,sound in (("die","Death"),("stun_start","Deactivate"),("stun_end","Activate")):
             event=stats(name).get("SoundOn"+sound)
             if event and clip in clips and not any(c[0]==clip and event==c[2] for c in cues):
                 cues.append([clip,0,event])

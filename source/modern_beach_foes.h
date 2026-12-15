@@ -13,10 +13,8 @@ void beachCues(const Enemy& e,double before,double after){
     auto& id=e.b->id;
     if(id!="beach_fisherman"&&id!="beach_gargantuar"&&id!="beach_surfer"&&id!="beach_octopus")return;
     string key=e.key();
-    if(e.action=="cast_loop"&&!e.dead&&before>=dt*.5)return; // Single-frame hold.
-    double len=duration(key),t=fmod(max(0.,before),len),end=t+after-before;
-    for(auto& cue:beachFoeCues)if(((t<=cue.time&&cue.time<end)||cue.time+len<end)&&key==cue.clip)
-        audio.play(cue.event);
+    bool loop=!e.dead&&(e.action.empty()||e.action=="surf_idle");
+    playFoeCues(beachFoeCues,key,before,after,loop?duration(key):0);
 }
 void initBeachEnemy(Enemy& e){
     auto& id=e.b->id;

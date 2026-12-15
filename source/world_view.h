@@ -136,6 +136,7 @@
             game.scene=Scene::universe;
 #ifdef PVZ_JOINED
             atlas.tab=game.profile.adventure.lastWorld-1;
+            selector.reset();selector.select(atlas.tab+1,game.time,false);
 #endif
         }
     }
@@ -151,23 +152,43 @@
     }
 #ifdef PVZ_JOINED
     static constexpr int worldCount=adventure::worldCount;
-    static constexpr int atlasPages=(worldCount+3)/4;
-    int worldPage() const {return atlas.tab/4;}
-    int pageStart() const {return worldPage()*4;}
-    RectF pageBox(int dir) const {return {dir<0?350.f:604.f,677,70,70};}
+    adventure::WorldSelect selector;
+    int pendingReveal=-1;
+    static constexpr int infoWorld=13,closeInfo=14,dotBase=300;
+    float worldPitch()const{return adventure::WorldSelect::pitch(1024+fieldShift()*2);}
+    RectF pageBox(int dir) const {return {478.f+248*dir,670,68,68};}
+    void centerWorld(int index){
+        int w=(index+worldCount)%worldCount;
+        if(w!=atlas.tab)sound.worldPage(game);
+        selector.select(w+1,game.time);
+        atlas.tab=w;
+    }
     RectF adventureBox() const {return {424+fieldShift(),7,222,54};}
     RectF previewAdventure() const {return {594,558,206,65};}
 #else
     static constexpr int worldCount=4;
     int pageStart() const {return 0;}
-#endif
     int pageEnd() const {return std::min(worldCount,pageStart()+4);}
+#endif
     RectF islandBox(int index) const {
+#ifdef PVZ_JOINED
+        float pos=selector.focus<0?float(atlas.tab):selector.position(game.time)-1;
+        float x=512+(index-pos)*worldPitch();
+        float scale=std::max(.4f,.9f-std::max(0.f,std::abs(x-512)-12.8f)/(.75f*(1024+fieldShift()*2)));
+        float w=std::min(worldPitch()*.49f,162*scale);
+        return {x-w,398-272*scale,2*w,544*scale};
+#else
         float pitch=std::min(321.f,(1004+fieldShift()*2)/4);
         float center=(pageEnd()-pageStart())*.5f;
         return {512+(index-pageStart()-center)*pitch,82,pitch,590};
+#endif
     }
-    RectF menuRect() const {return {16-fieldShift(),10,113,48};}
+    RectF menuRect() const {
+#ifdef PVZ_JOINED
+        if(game.scene==Scene::universe)return {15-fieldShift(),7,83,70};
+#endif
+        return {16-fieldShift(),10,113,48};
+    }
     RectF zoomRect() const {return {934+fieldShift(),683,68,65};}
     RectF navRect() const {return {22-fieldShift(),683,68,65};}
     RectF cannonBox() const {return {730+fieldShift(),686,184,59};}
@@ -192,14 +213,23 @@
             if(RectF(383,422,258,67).Contains(x,y))return accept;
             return nothing;
         }
+#ifdef PVZ_JOINED
+        if(game.scene==Scene::universe&&selector.preview)
+            return adventure::WorldSelect::dismiss(x+171,y)?closeInfo:nothing;
+#endif
         if(menuRect().Contains(x,y))return mapExit;
         if(game.scene==Scene::universe){
 #ifdef PVZ_JOINED
             if(pageBox(-1).Contains(x,y))return previousWorlds;
             if(pageBox(1).Contains(x,y))return nextWorlds;
-            if(y>=640)return nothing;
-#endif
+            int dot=adventure::WorldSelect::dot(x+171,y,worldCount);
+            if(dot>=0)return dotBase+dot;
+            if(y>=655)return nothing;
+            if(std::abs(selector.position(game.time)-atlas.tab-1)<.15f&&adventure::WorldSelect::info(x+171,y))return infoWorld;
+            for(int i=0;i<worldCount;++i)if(islandBox(i).Contains(x,y))return tabBase+i;
+#else
             for(int i=pageStart();i<pageEnd();++i)if(islandBox(i).Contains(x,y))return tabBase+i;
+#endif
             return nothing;
         }
 #ifdef PVZ_JOINED
@@ -419,7 +449,11 @@
     void worldAction(int target){
 #ifdef PVZ_JOINED
         if(target==previousWorlds || target==nextWorlds){
-            atlas.tab=4*((worldPage()+(target==nextWorlds?1:atlasPages-1))%atlasPages);
+            centerWorld(atlas.tab+(target==nextWorlds?1:-1));return;
+        }
+        if(target>=dotBase&&target<dotBase+worldCount){centerWorld(target-dotBase);return;}
+        if(target==infoWorld||target==closeInfo){
+            selector.preview=target==infoWorld?atlas.tab+1:0;
             game.cues.push_back(Cue::click);return;
         }
         if(target==adventureMap){
@@ -433,7 +467,9 @@
            (game.scene==Scene::universe || target>=tabBase+2)){
             // The four quick tabs on the story map predate Frostbite and Lost City.
             int index=target-tabBase;
+            if(game.scene==Scene::universe&&index!=atlas.tab){centerWorld(index);return;}
             if(game.scene==Scene::map && index==3)index=5;
+            sound.worldDissolve(game);
             atlas.tab=index;game.scene=Scene::universe;
             game.profile.adventure.lastWorld=destination=index+1;
             return;
@@ -475,6 +511,9 @@
         atlas.startX=x;atlas.startY=y;
         atlas.originX=atlas.panX;atlas.originY=atlas.panY;
         atlas.moving=false;atlas.pressed=worldHit(x,y);
+#ifdef PVZ_JOINED
+        if(game.scene==Scene::universe&&atlas.pressed>=tabBase&&atlas.pressed<tabBase+worldCount)sound.worldPress(game);
+#endif
         if(atlas.pressed==bookOpen)game.cues.push_back(Cue::bookDown);
         if(atlas.pressed==bookClose)game.cues.push_back(Cue::bookCloseDown);
         if(atlas.pressed==buyGate && game.profile.canCross())game.cues.push_back(Cue::starPurchaseDown);
@@ -485,6 +524,14 @@
         sync();
     }
     void worldMove(float x,float y){
+#ifdef PVZ_JOINED
+        if(down&&game.scene==Scene::universe&&!selector.preview&&atlas.startY>90&&atlas.startY<650&&atlas.pressed!=infoWorld){
+            float dx=x-atlas.startX;
+            if(std::abs(dx)>8)atlas.moving=true;
+            if(atlas.moving)selector.drag=std::clamp(-dx/worldPitch(),float(-atlas.tab),float(worldCount-1-atlas.tab));
+            return;
+        }
+#endif
         if(book.visible || !down || game.scene!=Scene::map || game.mapLine>=0 || atlas.selected>=0 ||
            (atlas.pressed>=0 && atlas.pressed<nodeBase))return;
         float dx=x-atlas.startX,dy=y-atlas.startY;
@@ -496,6 +543,12 @@
     }
     void worldUp(float x,float y){
         int target=atlas.pressed;atlas.pressed=nothing;
+#ifdef PVZ_JOINED
+        if(atlas.moving&&game.scene==Scene::universe){
+            centerWorld(int(std::lround(atlas.tab+selector.drag)));
+            atlas.moving=false;return;
+        }
+#endif
         if(!atlas.moving && target==worldHit(x,y)){
             if(!book.visible && target==nothing && game.scene==Scene::map && atlas.overview && atlas.selected<0){
                 changeZoom(false,x,y);sync();
@@ -509,6 +562,12 @@
             worldAction(bookOpen);return;
         }
         bool enter=key==VK_RETURN || key==VK_SPACE;
+#ifdef PVZ_JOINED
+        if(game.scene==Scene::universe&&selector.preview){
+            if(enter||key==VK_ESCAPE)worldAction(closeInfo);
+            return;
+        }
+#endif
         if(game.mapLine>=0){
             if(enter || key==VK_ESCAPE)worldAction(advanceSpeech);
         }else if(key==VK_ESCAPE)worldAction(mapExit);
@@ -523,10 +582,15 @@
         else if(game.scene==Scene::universe){
 #ifdef PVZ_JOINED
             if(key=='C' && atlas.tab<2){showWorld(atlas.tab);focus=0;sync();return;}
-            if(key==VK_PRIOR || key==VK_NEXT)worldAction(key==VK_NEXT?nextWorlds:previousWorlds);
-#endif
+            if(key=='I')worldAction(infoWorld);
+            if(key==VK_HOME||key==VK_END)centerWorld(key==VK_HOME?0:worldCount-1);
+            if(key==VK_PRIOR||key==VK_LEFT)worldAction(previousWorlds);
+            if(key==VK_NEXT||key==VK_RIGHT||key==VK_TAB)worldAction(nextWorlds);
+            if(enter)sound.worldPress(game);
+#else
             if(key==VK_LEFT)atlas.tab=(atlas.tab+worldCount-1)%worldCount;
             if(key==VK_RIGHT || key==VK_TAB)atlas.tab=(atlas.tab+1)%worldCount;
+#endif
             if(enter)worldAction(tabBase+atlas.tab);
         }else{
             if(key==VK_TAB)worldAction(mapNav);
@@ -697,10 +761,9 @@
         }
     }
 
-    Surface islandLabels,mapDialog;
-#ifdef PVZ_JOINED
-    int labeledPage=-1;
-#else
+    Surface mapDialog;
+#ifndef PVZ_JOINED
+    Surface islandLabels;
     int labeledStars=-1,labeledIslands=-1;
 #endif
     using DialogKey=std::tuple<Scene,int,int,int,int,bool,bool,int,int,int,int,int,int,bool,int,std::array<int,3>,bool>;
@@ -717,47 +780,24 @@
                                static_cast<const uint32_t*>(layer.bits)+offset,width);
         }
     }
-    void universe(){
+    void universe(HWND window=nullptr,int width=0,int height=0){
+#ifdef PVZ_JOINED
+        if(pendingReveal>0){
+            atlas.tab=pendingReveal-1;selector.reveal=pendingReveal;
+            selector.revealed=game.time;pendingReveal=-1;
+            selector.select(atlas.tab+1,game.time,false);
+        }
+        auto button=[](int id){
+            return id==infoWorld?-2:id==previousWorlds?-3:id==nextWorlds?-4:
+                   id>=tabBase&&id<tabBase+worldCount?id-tabBase+1:-1;
+        };
+        int hover=keyboard?atlas.tab+1:button(worldHit(mouseX,mouseY));
+        adventure::drawSelector(selector,window,framebuffer.dc,window?width:framebuffer.width,
+            window?height:framebuffer.height,viewport.scale,game.profile.adventure.wins,game.time,
+            atlas.tab+1,hover,button(atlas.pressed),name(),game.profile.balance(),game.profile.coins);
+#else
         worldBackdrop();
         int hover=keyboard?tabBase+atlas.tab:worldHit(mouseX,mouseY);
-#ifdef PVZ_JOINED
-        for(int i=pageStart();i<pageEnd();++i){
-            auto box=islandBox(i);bool hot=hover==tabBase+i;
-            float shift=float(6*std::sin(game.time*1.63+i*1.5))-(hot?10:0);
-            float x=box.X+box.Width/2,width=std::min(box.Width-6,300.f);
-            if(hot)overlay(mapWorldSelected,{x-width*.62f,285-width*.62f,width*1.24f,width*1.24f});
-            overlay(31001+i,{x-width/2,139+shift,width,441});
-        }
-        for(int dir:{-1,1}){
-            auto r=pageBox(dir);
-            if(atlas.pressed==(dir<0?previousWorlds:nextWorlds))r.Y+=4;
-            overlay(dir<0?31012:31013,r);
-        }
-        auto& p=game.profile;
-        if(labeledPage!=worldPage() ||
-           islandLabels.width!=framebuffer.width || islandLabels.height!=framebuffer.height){
-            labeledPage=worldPage();
-            islandLabels.resize(framebuffer.width,framebuffer.height);
-            Graphics g(islandLabels.bitmap.get());quality(g);g.Clear(Color(0,0,0,0));position(g,viewport);
-            for(int i=pageStart();i<pageEnd();++i){
-                auto box=islandBox(i);float x=box.X+box.Width/2;
-                auto name=adventure::worldName(i+1);
-                float size=std::min(35.f,box.Width*1.65f/std::wcslen(name));
-                outlined(g,name,{box.X,75,box.Width,65},size,Color(255,255,242,182));
-                auto stats=adventure::worldStats(i+1,p.adventure.wins);
-                auto days=std::to_wstring(stats.won)+L" / "+std::to_wstring(stats.total)+L" days";
-                overlayOn(islandLabels,mapStarBank,{x-90,593,180,47},false);
-                label(g,days,{x-88,587,176,56},26);
-            }
-            for(int j=0;j<atlasPages;++j){
-                SolidBrush dot(j==worldPage()?Color(255,255,217,81):Color(210,165,188,200));
-                float size=j==worldPage()?19.f:13.f;
-                g.FillEllipse(&dot,512.f+(j-1)*42-size/2,712.f-size/2,size,size);
-            }
-        }
-        compositeMapLayer(islandLabels,70,145);
-        compositeMapLayer(islandLabels,580,735);
-#else
         for(int i=0;i<4;++i){
             const auto& info=worlds[i];auto box=islandBox(i);
             bool hot=hover==tabBase+i;
@@ -1005,6 +1045,12 @@
                 overlay(mapWorldSelected,{p.X-size*.5f,p.Y-size*.71f,size,size});
             }
         }
+#ifdef PVZ_JOINED
+        if(wide&&game.scene==Scene::universe)return;
+#endif
+#ifdef PVZ_JOINED
+        if(!wide)
+#endif
         worldBar(g,wide);
         if(hasBook() && !book.visible && !wide)warmPacket();
         if(book.visible)drawBook();

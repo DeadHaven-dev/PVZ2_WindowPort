@@ -4,7 +4,7 @@ Build the native Windows game from your own North America APK and OBB. The launc
 
 **Play** starts the intro on a new garden. Choose **Play Through** or **Skip Over** at the tutorial prompt. Play resumes the next unfinished lesson. You can also skip from the pause menu during a lesson. After you finish or skip the tutorial, Play opens **Worlds**. Skipping leaves your clear history intact. To revisit a lesson, use **Options > Tutorial replays**. With both imports, choose **Lawn practice** there for the five additional lessons after finishing or skipping the tutorial.
 
-**Worlds** shows all eleven islands. Scroll or use the arrows to turn the page. Selecting any island opens its 13.6.3 day map. The counter below the island shows cleared Adventure days. Back returns to the same page of islands.
+**Worlds** centers one of eleven islands in the time portal. Drag the islands, use the mouse wheel or arrow keys, or choose a dot. Click the center island or press **Enter** to open its day map. Select **Preview** or **Review** (keyboard **I**) to see the lawn, plants and unlock requirement. **Esc** closes the preview. Peppers show difficulty and the counter shows Adventure days cleared. You can explore a locked map without skipping days.
 
 The launcher prefers the saved 13.6.3 file pair when both versions are available. **Browse** and drag and drop still accept matching files. On the Worlds screen, players with both imports can highlight Ancient Egypt or Pirate Seas and press **C** to revisit the earlier story. Story progress stays separate. Choose **Adventure** on a story map or press **B** to visit its 13.6.3 map.
 
@@ -20,7 +20,7 @@ Ancient Egypt Day 1 starts with a Plant Food lesson. Feed the Peashooter, collec
 
 Day 2 deliberately starts with 17 plants, and Day 7 gives you 500 sun and a choice of seeds. Keep the Sunflowers alive on Days 15 and 20. Watch the plant limit on Days 17, 19 and 22. On Ancient Egypt Days 18 and 24, **Last Stand** gives you a fixed sun budget. Set up the lawn and use the shovel for a full refund before pressing **Start Onslaught** or **Enter**. Sky sun is disabled for these challenges. A first win on Day 21 adds 25 starting sun to regular Adventure battles. Day 25 brings the Sphinx-inator. Watch for the rocket reticle and interrupt a charge with damage or a plant using Plant Food. After the key appears, **Next world** opens Pirate Seas.
 
-On Pirate Seas Day 12, use the five Coconut Cannons to score at least 3,000 points across 12 waves. Click a charged cannon or press **1** through **5** to fire. A shot that takes out 3, 5, 8 or 12 gulls earns a 2×, 3×, 4× or 5× multiplier. Letting a gull escape costs you a scoring opportunity. The supplied soundbanks lack the minigame music target and the four named combo events, so the challenge uses the regular Pirate Seas track and four available Crazy Dave recordings.
+On Pirate Seas Day 12, use the five Coconut Cannons to score at least 3,000 points across 12 waves. Click a charged cannon or press **1** through **5** to fire. A shot that takes out 3, 5, 8 or 12 gulls earns a 2×, 3×, 4× or 5× multiplier. Letting a gull escape costs you a scoring opportunity. The 13.6.3 music settings keep the regular Pirate Seas track for this challenge. The four named combo events are missing from the supplied banks, so the game uses four available Crazy Dave recordings.
 
 Days 14 and 22 are Last Stand battles. Protect the Spring Beans on Days 16 and 24. Days 17, 21 and 23 have timed defeat goals. Day 21 also tracks sun production and Day 23 has flowers to defend. On Day 25, the Plank Walker launches six Imps at a time. Hit it during the cannon windup to interrupt the volley. After winning, press **Continue** to open Wild West.
 
@@ -48,13 +48,13 @@ The 13.6.3 import supplies the 311 waves, 242 dinosaur events, plant properties,
 
 Big Wave Beach has 32 days. Win Days 1, 6, 11, 19 and 27 to earn Lily Pad, Tangle Kelp, Bowling Bulb, Guacodile and Banana Launcher. Chomper and Homing Thistle are challenge loans. Watch the high tide marker and put Lily Pads under plants before they drown. On Days 8 and 24, roll from behind the red line. Click a ready Banana Launcher and then its target. On Day 32, let the fan pull in Tangle Kelp or interrupt it with Plant Food. The key opens Modern Day.
 
-The Beach import uses the 461 waves, 187 tide commands and 290 ambush zombies from 13.6.3, plant and enemy properties, animation clips, music and Sharktronic Sub action tables. Native timing, targeting, water movement, impacts, ricochets and sound mixing are approximations. Both Beach minigame music references point to an unavailable audio object, so those stages use the regular Beach score. Some fin, board and Plant Food cues have missing or empty entries.
+The Beach import uses the 461 waves, 187 tide commands and 290 ambush zombies from 13.6.3, plant and enemy properties, animation clips, music and Sharktronic Sub action tables. Native timing, targeting, water movement, impacts, ricochets and sound mixing are approximations. The 13.6.3 music settings keep the regular Beach score for both types of Beach minigame. Some fin, board and Plant Food cues have missing or empty entries.
 
 Modern Day has 34 days. Clear Days 1, 4, 10, 17 and 23 to earn Moonflower, Nightshade, Shadow-shroom, Dusk Lobber and Grimrose. Plant shadow plants near Moonflowers to power them up. Shrinking Violet and Escape Root are level-specific loans. Select a planted Escape Root and click another plant to switch positions.
 
 On Days 8, 13, 22 and 27, swap adjacent plants by clicking both or dragging between them. Spend sun on whole-board upgrades or a shuffle. On Day 25 use Intensive Carrot on faded plants. Days 32 to 34 each select one rematch from the original groups of three, three and four bosses. A win counts toward Modern Day regardless of the arena.
 
-The 13.6.3 files supply 288 waves, 19 rift placements, the Beghouled goals and upgrade prices, ten rematch scripts, animation clips and Wwise recordings. The Windows simulation approximates some attack and movement timings, shadow targeting, rift intervals when omitted, and Beghouled board and sun rules. Unresolved minigame music references use the regular Modern Day score. Some voice and action events are silent in the available sound banks.
+The 13.6.3 files supply 288 waves, 19 rift placements, the Beghouled goals and upgrade prices, ten rematch scripts, animation clips and Wwise recordings. The Windows simulation approximates some attack and movement timings, shadow targeting, rift intervals when omitted, and Beghouled board and sun rules. Modern Day minigames keep the regular world score as specified by the 13.6.3 music settings. Some voice and action events are silent in the available sound banks.
 
 ### World map artwork
 
@@ -62,7 +62,15 @@ The renderer uses 15 depth layers from the 13.6.3 world settings. Individual dec
 
 To check a local pair after setting up the build tools, run `python -B source/check_maps.py "game.apk" "game.obb" "map-audit"` with your file paths. Add `--earlier "older.obb"` to compare IDs with another version separately. The command reads the game archives and writes a summary, per-world totals, unresolved IDs and texture coverage to the selected directory. It does not change the game or import older artwork.
 
+### World stamps and profiles
+
+A first-clear piñata gives coins and one or more world stamps. Open **World stamps** on the day map to find each missing plant's day. Completing a set of 2 to 10 different stamps pays an extra 100 coins per member once. Earlier receipts count toward your album and keep their old rewards. Clearing plant unlock stages still earns playable plants.
+
+In the combined build, **Options** → **Reset Progress** opens a three-player picker. Choose a player and confirm with **BRAINZZZZ!** to clear that player's progress. **NOOOO!!!** returns to the picker. The profile name, settings and the other two gardens are preserved.
+
 ### Choose your plants
+
+A plant keeps its home world's packet design in the 13.6.3 chooser and on the lawn. Use the wheel, drag the grid or press **Page Up** and **Page Down** for large collections. You can select an affordable packet while it recharges. It stays selected if you try the lawn too early. Click again once it is ready to plant.
 
 Both campaigns start seed selection with an empty tray, including retries. Click a packet to add it, click it again or click its tray slot to remove it. **Let's Rock!** begins the battle once the tray is full. Scripted lessons and conveyor belts still supply their own plants. Adventure starts with the five tutorial plants. Win the marked days to unlock more. Challenge loans last only for that lawn. Move with **WASD** or the arrow keys and press **Space** to toggle a packet. The number row and numpad select the first ten choices in order. Use **Backspace** to undo and **Enter** to confirm.
 

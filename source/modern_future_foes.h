@@ -9,9 +9,9 @@ void initFutureEnemy(Enemy& e){
 void futureCues(const Enemy& e,double before,double after){
     auto& id=e.b->id;
     auto play=[&](const auto& cues){
+        if(e.silhouette)return;
         auto key=e.key();string_view clip(key);clip.remove_prefix(id.size()+1);
-        double len=duration(key),t=fmod(max(0.,before),len),end=t+after-before;
-        for(auto& cue:cues)if(clip==cue.clip&&((t<=cue.time&&cue.time<end)||cue.time+len<end))audio.play(cue.event);
+        playFoeCues(cues,clip,before,after,!e.dead&&e.action.empty()?duration(key):0);
     };
     if(id=="future_imp")play(future_impCues);
     else if(id=="mech_cone")play(mech_coneCues);
@@ -82,8 +82,26 @@ void futureRelease(size_t i){
     }
 }
 bool futureMeal(Enemy& e,Plant& meal){
+    if(e.b->id=="future_jetpack"||e.b->id=="future_jetpack_disco"){
+        if(meal.k==27)return false; // Tall-nut is the only campaign plant with Height=tall.
+        e.perform("fly_up");return true;
+    }
     if(e.b->id!="football_mech"&&e.b->id!="future_gargantuar")return false;
     e.smashColumn=meal.c;e.perform("eat");return true;
+}
+// ZS_JP_JumpingOverEntity, 13.6.3 ARM64 0x175b894. Only the raised
+// loop moves forward. Recheck for a gap or a tall blocker each tick.
+bool futureJetpack(Enemy& e){
+    if(e.action=="fly_up"||e.action=="fly_down"){
+        if(e.time+1e-9>=duration(e.key()))e.perform(e.action=="fly_up"?"up_idle":"");
+        return true;
+    }
+    if(e.action!="up_idle")return false;
+    auto p=mealTarget(e);
+    auto barrier=holoShield(e.x,biteReach(e));
+    if(!p||p->k==27||(barrier&&barrier->c>=p->c))e.perform("fly_down");
+    else e.x+=walkSpeed(e)*dt*cw/64;
+    return true;
 }
 void footballPush(Enemy& e){
     audio.play("Play_Zomb_Future_Football_Mvmt_Attack");
@@ -199,6 +217,7 @@ bool futureAction(Enemy& e){
     if(id=="future_protector")return futureShield(e);
     if(id=="disco_mech")return futureDance(e);
     if(id=="future_gargantuar")return futureGarg(e);
+    if(id=="future_jetpack"||id=="future_jetpack_disco")return futureJetpack(e);
     if(id=="football_mech"&&e.action=="eat"){
         if(!e.acted&&e.time>=futurePushTime){e.acted=true;footballPush(e);}
         if(e.time>=duration(e.key()))e.perform("");

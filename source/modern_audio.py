@@ -24,6 +24,13 @@ OBJECTS = {
     # Play_Music_Opening_Splash -> 896387763, the only segment in
     # MUSIC_STARTUP. Play_MainTheme has no actions in this bank.
     "title":476717690, "space":534689910, "tutorial":880342361, "egypt":134772966,
+    # Play_Amb_WorldMap_Space_BG_LP plays the shared music above, a wind
+    # loop, and six equal-weight accents. The last three reuse one quiet take.
+    "spaceWind":101643199,"spaceAccent":[440156464,617603441,62915463,36254683],
+    # All eleven Play_UI_Map_Select_<world>_Press routes use WEM 19742377.
+    # Their Release events are empty. Select_World is a separate short cue.
+    "worldPress":134580400,"worldPage":556201932,
+    "worldMenuPress":523533685,"worldMenuRelease":400420450,
     "pirate":293726403,"iceage":543679105,
     # Play_PrizePickup routes a separate music cue by world (switch
     # 481931418). Play_Prize_Menu uses the loop in playlist 433385443.
@@ -49,7 +56,10 @@ OBJECTS = {
     "pirateFinalIntro":1060316964,
     "cowboyFlagIntro":949983050,"cowboyFlag2Intro":1026973001,"cowboyFlag2":678702075,
     "egyptWin":1023009354,"pirateWin":212546061,
-    "pirateFinal":458025210,"pirateFlag":857540830,"win":528337000,"loss":905654904,
+    "pirateFinal":458025210,"pirateFlag":857540830,"loss":905654904,
+    # Tutorial switch 721676136 routes LoseGame to 1066678008.
+    # WinGame is an empty segment (424000359).
+    "tutorialLoss":528337000,
     # WildWest switch 358965755 -> default, Music_MiniGame_A and Music_MiniGame_B.
     "cowboy":1043035694,"cowboyFlag":440759060,"cowboyFinalIntro":49874063,
     "cowboyFinal":1065696289,"cowboyWin":398096393,
@@ -133,6 +143,7 @@ OBJECTS = {
     "modernBossMusicIntro":452953577, "modernBossMusic":213582373,
     "bossMusic2":1025479635, "bossMusic3Intro":2533731, "bossMusic3":355622970,
     "bossWin":171841312,  # Set_Switch_Zomboss_Win -> playlist 953832589
+    "dinoBossLoss":316528368,  # Zomboss_Lose -> 923164207 -> 268923528
     "cannonFire":555691466,  # Pirate Imp Cannon, event 3726163843
     "Play_CherryBomb":426603550,  # Play_CherryBomb -> switch 560925308, default branch
     # Normal-pitch branches of switches 179826642 and 267079994. Both
@@ -224,6 +235,12 @@ def battle_events(bundle, nodes, clips):
     events.update(dict.fromkeys("Play_UI_MiniGame_Card_"+cue for cue in ("Select","Accept_Press","Accept_Release")))
     events.update(dict.fromkeys(f"Play_UI_Map_{badge}_Node_{cue}"
                                 for badge in ("Level","Minigame","Gargantuar") for cue in ("Complete","Reveal")))
+    events.update(dict.fromkeys("Play_UI_Map_Danger_Reveal_"+suffix for suffix in
+                  ("Egypt","Pirate","Cowboy","IceAge","LostCity_Cloud","LostCity_Lightning",
+                   "Future","DarkAges","Eighties","Dino","Beach","Modern")))
+    events.update(dict.fromkeys("Play_UI_Map_Zomboss_Hologram_"+suffix for suffix in
+                  ("On","Off","Laughing","Idle_Indiv_Glitch_Short","Idle_Indiv_Glitch_Med","BrushTeeth")))
+    events["Play_UI_Map_Screen_Dissolve"]=None
     events.update(dict.fromkeys(("Play_UI_Map_Minigame_Endless_Unlock","Play_UI_Map_Select_Level",
                                   "Play_UI_Game_Reward_Key_World_PickUp","Play_UI_Map_Key_World_Unlock",
                                   "Play_Amb_Tutorial_Garden_BG_LP","Play_PVZ_Pirate_BG_WaterBubble_LP_02","Play_WildWest_Wind")))
@@ -246,14 +263,23 @@ def battle_events(bundle, nodes, clips):
                                  "Play_Zomb_Egypt_TombRaiser_Grave_Rise","Play_Zomb_Egypt_Explorer_Mvmt_Burn")))
     events["Play_Plant_NightShade_Impact"]=None
     events["Play_UI_Game_Mower_IceAge_TurnOn"]=None
+    # Native zombie actions and the lowercase playsample cues on pirate
+    # birds and the Beach Gargantuar are outside the main sample scan.
+    events.update(dict.fromkeys((
+        "Play_Zomb_Beach_Gargantuar_Mvmt_Walk","Play_Imp_Vox","Play_limbs_pop","Play_Zomb_Global_Nitro_Mvmt_Glow",
+        "Play_TombRaiser_Puke","Play_TombRaiser_Throw","Play_CamelPanel_Break",
+        "Play_BarrelHit","Play_BarrelBreak","Play_Swashbucklers_Swing","Play_Bird_Explo",
+        "Play_Captain_Parrot","Play_Parrot_WingFlap","Play_Seagull_Wingflap",
+        "Play_Seagull_DeathSquawk_VO","Play_Pelican_DeathSquawk_VO",
+        "Play_Seagull_VO_Wingflap","Play_Pelican_VO_Wingflap")))
     for era in ("Egypt","Pirate"):
         # Early PAMs also use a lowercase playsample command for footsteps and swings.
         for cue in ("Idle","Walk","Attack_Swing"):
             events[f"Play_Zomb_{era}_Gargantuar_Mvmt_{cue}"]=None
     events.update(dict.fromkeys((
-        "Play_UI_Game_Mower_Modern_TurnOn","Play_UI_Map_Danger_Reveal_Modern","Play_Plant_NightShade_Fire",
+        "Play_UI_Game_Mower_Modern_TurnOn","Play_Plant_NightShade_Fire",
         "Play_Zomb_Modern_Newspaper_Paper_Impact","Play_Zomb_Modern_Newspaper_Speedup_Start","Play_Zomb_Tutorial_Gargantuar_Mvmt_Idle",
-        "Play_Amb_Beach_Tide_Decrease","Play_Amb_Beach_Tide_Increase","Play_UI_Map_Danger_Reveal_Beach",
+        "Play_Amb_Beach_Tide_Decrease","Play_Amb_Beach_Tide_Increase",
         "Play_UI_Game_Mower_Beach_TurnOn","Play_UI_Game_Shovel_Dig_Water","Play_Plant_Water","Play_Zombie_Splash",
         "Play_Zomb_Beach_Fisher_Hook_Impact","Play_Zomb_Beach_Snorkel_Change_Lanes",
         "Play_Plant_Banana_Attack_Activate","Play_Plant_Banana_Attack_Disarm","Play_Plant_BowlingBulb_Impact",
@@ -369,6 +395,7 @@ def battle_events(bundle, nodes, clips):
     # A few sources have new media IDs in their local banks. Check the
     # embedded byte count from GLOBAL_DATA before accepting each replacement.
     remap = {118821431:630709286,  # ZOMBIE_EGYPT_RA.BNK, delayed wand voice
+             4439675:700444556,  # ZOMBIE_EGYPT_CAMEL.BNK, delayed panel break
              10957206:993878314,  # PLANT_BONKCHOY.BNK, rapid punch
              165023288:961138350,  # Wild West street crowd
              348590378:816463821,483725275:727885672,  # Pea Pod and Tall-nut
@@ -417,6 +444,12 @@ def battle_events(bundle, nodes, clips):
             for off in range(start,len(data),8):
                 yield from sources(number(data,off))
 
+    # The native zombie voice and wing loops also include nested playlists
+    # and transitions. The game schedules each call, so take a single sample
+    # per trigger and retain the bank's no-repeat count.
+    zombie_pools = {741713266,976759783,166814514,768131024,579701520,
+                    644184798,244947646,779443388,140539046}
+
     def variants(target, projectile=False):
         # CAkRanSeqCntr v140. Keep one-shot, equal-weight sound children
         # together. Sequences, transitions and switches have other timing.
@@ -427,11 +460,12 @@ def battle_events(bundle, nodes, clips):
         start = len(data)-8*count
         config = start-6-4*count-6
         avoid,transition,shuffle,mode,flags = struct.unpack_from("<H4B",data,config)
-        if avoid>8 or transition or (shuffle and not projectile) or mode or flags not in (2,18):
-            return
-        playlist = list(struct.iter_unpack("<II",data[start:]))
-        if len({weight for _,weight in playlist})!=1 or any(nodes[k][0]!=2 for k,_ in playlist):
-            return
+        if target not in zombie_pools:
+            if avoid>8 or transition or (shuffle and not projectile) or mode or flags not in (2,18):
+                return
+            playlist = list(struct.iter_unpack("<II",data[start:]))
+            if len({weight for _,weight in playlist})!=1 or any(nodes[k][0]!=2 for k,_ in playlist):
+                return
         takes = list(sources(target))
         if all(mid in clips for mid in takes):
             return min(avoid,len(takes)-1),takes
@@ -470,7 +504,6 @@ def battle_events(bundle, nodes, clips):
         # The PAM's older Death_Exit_VO action has a dangling target. The
         # game posts this replacement, which names the same exit voice pool.
         if name in ("Play_Zomb_Modern_Allstar_Kick_Start",  # Missing target 416227636.
-                    "Play_Zomb_Beach_Zomboss_Die_Fin_Splash","Play_Zomb_Beach_Zomboss_Die_Fin_Twang",
                     "Play_Zomb_Dino_Stegosaurus_Exit_Tail_Charmed","Play_Zomb_Dino_Stegosaurus_Tail_Flipped_Impact",
                     "Play_Zomb_Eighties_MC_Idle_Jam_VO",
                     "Zomb_Pirate_Zomboss_Intro_Lift","Play_Zomb_IceAge_Zomboss_Glacier_Trunk_Extend_06",
@@ -481,8 +514,11 @@ def battle_events(bundle, nodes, clips):
             continue
         # ZOMBIEACTIONS names three projectile whistles. The West name is
         # stale. All three bank actions use container 295403185, WEM 296766919.
-        # Breakdancer's PAM omits Jam_ from the bank's five-take death cue.
+        # The PAM omits Jam_ from the Breakdancer death cue and Teeth_ from
+        # both Sharktronic fin cues (distinct one-shots after Die_Teeth).
         event = {"Play_Zomb_Eighties_Breakdancer_Die":"Play_Zomb_Eighties_Breakdancer_Jam_Die",
+                 "Play_Zomb_Beach_Zomboss_Die_Fin_Twang":"Play_Zomb_Beach_Zomboss_Die_Teeth_Fin_Twang",
+                 "Play_Zomb_Beach_Zomboss_Die_Fin_Splash":"Play_Zomb_Beach_Zomboss_Die_Teeth_Fin_Splash",
                  "Play_Zomb_WildWest_Zomboss_Attack_Projectile_Impact_Whistle":
                  "Play_Zomb_Egypt_Zomboss_Attack_Projectile_Impact_Whistle",
                  "Play_Zomboss_Global_Death_Exit_VO":"Play_Zomboss_Global_Exit_VO",
@@ -496,9 +532,6 @@ def battle_events(bundle, nodes, clips):
         if not data[0]:  # Projectile_Start and Mvmt_Death_Exit are empty.
             continue
         actions = [nodes[number(data,off)][1] for off in range(1,len(data),4)]
-        if name=="Play_Zomb_WildWest_Gargantuar_Mvmt_Attack_Throw":
-            # First action is the same swing as a smash. Use the throw layer.
-            actions = actions[2:]
         # Combine Play actions with their independent delays (property 15).
         # The mower's second action is the shared runtime speed switch.
         if name in ("Play_Zomb_Egypt_Sandstorm_Start","Play_Zomb_IceAge_IceStorm_Start"):
@@ -695,7 +728,7 @@ def finish_cue(nodes,key,dst,delay):
     # release tails of one-shot reward and defeat cues.
     if isinstance(track,int) and nodes[track][0]==11 and not key.endswith("Prize") and (
             key.startswith(("dino","beach","modern")) or
-            not key.endswith(("Win","Loss")) and key!="win"):
+            not key.endswith(("Win","Loss"))):
         trim_segment(nodes,OBJECTS[key],dst)
     if delay:
         with wave.open(str(dst),"rb") as wav:

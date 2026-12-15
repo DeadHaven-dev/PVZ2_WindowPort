@@ -3,6 +3,16 @@
 constexpr const wchar_t* worlds[]={L"Player\u2019s House",L"Ancient Egypt",L"Pirate Seas",L"Wild West",L"Frostbite Caves",L"Lost City",L"Far Future",L"Dark Ages",L"Neon Mixtape Tour",L"Jurassic Marsh",L"Big Wave Beach",L"Modern Day"};
 static_assert(std::size(worlds)==worldCount+1);
 const wchar_t* worldName(int world){return worlds[world];}
+// Keep every trimmed layer in the same 119 x 75 coordinate system, even
+// when the entire card is scaled for a conveyor, map, or prize animation.
+static void packetFace(Paint& p,const string& key,float x,float y,float scale=1,bool chosen=false){
+    auto& a=packetArt.at(key);
+    const char* frame=chosen?(a.premium?"chosenPremium":"chosen"):a.frame;
+    p.pic(frame,x,y+(chosen?0:a.frameY)*scale,119*scale,75*scale);
+    auto& tile=p.tiles[p.images.at(key)];
+    p.pic(key,x+a.x*scale,y+a.y*scale,tile.w*.5f*scale,tile.h*.5f*scale);
+}
+#include "modern_universe.h"
 constexpr const wchar_t* names[]={L"Peashooter",L"Sunflower",L"Wall-nut",L"Potato Mine",L"Cabbage-pult",L"Bloomerang",L"Kernel-pult",L"Repeater",L"Bonk Choy",L"Iceberg Lettuce",L"Snapdragon",L"Grave Buster",L"Spikeweed",L"Sun-shroom",L"Primal Peashooter",L"Lily Pad",L"Twin Sunflower",L"Melon-pult",L"Spring Bean",L"Threepeater",L"Coconut Cannon",L"Cherry Bomb",L"Split Pea",L"Chili Bean",L"Pea Pod",L"Lightning Reed",L"Winter Melon",L"Tall-nut",
     L"Hot Potato",L"Pepper-pult",L"Chard Guard",L"Stunion",L"Rotobaga",L"Hurrikale",L"Fire Peashooter",L"Fume-shroom",L"Spikerock",L"Guacodile",L"Citron",L"Magnet-shroom",
     L"Red Stinger",L"A.K.E.E.",L"Endurian",L"Stallia",L"Gold Leaf",L"Lava Guava",L"Puff-shroom",L"Sun Bean",L"Toadstool",L"Magnifying Grass",
@@ -60,11 +70,37 @@ struct Front:Game {
         text(title,283,5,800,67,41,0xffedb5);
     }
     void backdrop(){pic("title",0,-128,W,1024);}
-    int spread=0,focusDay=0;
+    WorldSelect selector;
+    int focusDay=0;
     WorldScenery scenery;
     double focusAt=-100,bossAt=-1,unlockAt=-1;
     string newWin;
-    int revealCue=-1;
+    int revealCue=-1,dangerFrame=-1,hologramFrame=-1;
+    string hologramClip;
+    void dangerSound(double age){
+        // Play_UI_Map_Danger_Reveal_%s. Lost City splits its reveal into
+        // cloud and lightning markers, 86 frames apart at 30 fps.
+        static constexpr const char* names[]={"","Egypt","Pirate","Cowboy","IceAge","LostCity_Cloud",
+                                               "Future","DarkAges","Eighties","Dino","Beach","Modern"};
+        int frame=int(age*30);
+        int start=(world==6||world==8||world==9)?1:0;
+        if(dangerFrame<start&&frame>=start)audio.play(string("Play_UI_Map_Danger_Reveal_")+names[world]);
+        if(world==5&&dangerFrame<86&&frame>=86)audio.play("Play_UI_Map_Danger_Reveal_LostCity_Lightning");
+        dangerFrame=frame;
+    }
+    void hologramSound(const string& clip,double time){
+        // Cross each 30 fps PAM marker once, including when a draw skips it.
+        int frame=int(time*30);
+        if(clip!=hologramClip||frame<hologramFrame){hologramClip=clip;hologramFrame=-1;}
+        auto at=[&](int f,const char* name){
+            if(hologramFrame<f&&frame>=f)audio.play(string("Play_UI_Map_Zomboss_Hologram_")+name);
+        };
+        if(clip=="hologram/open")at(1,"On");
+        else if(clip=="hologram/laugh")at(0,"Laughing");
+        else if(clip=="hologram/idle3"){at(29,"Idle_Indiv_Glitch_Short");at(95,"Idle_Indiv_Glitch_Med");}
+        else if(clip=="hologram/idle4")at(0,"BrushTeeth");
+        hologramFrame=frame;
+    }
     void nodeSound(int i,bool complete){
         string_view b=itinerary[i].badge;
         if(b.starts_with("boss"))return;
@@ -86,12 +122,20 @@ struct Front:Game {
     double downX=0,downY=0;
     float dragX=0,dragY=0;
     bool holdMap(){
-        if(packetPage>=0||!world||page!=Page::Days||!inside(0,92,W,515))return false;
+        if(packetPage>=0||!world||!inside(0,92,W,515))return false;
+        if(page==Page::Worlds){if(selector.preview||WorldSelect::info(mx,my))return false;}
+        else if(page!=Page::Days)return false;
         downX=mx;downY=my;dragX=cameraX;dragY=cameraY;dragging=false;
         return mapHeld=true;
     }
     void moveMap(){
-        if(!mapHeld||page!=Page::Days)return;
+        if(!mapHeld)return;
+        if(page==Page::Worlds){
+            if(abs(mx-downX)>8)dragging=true;
+            if(dragging)selector.drag=clamp(float(downX-mx)/WorldSelect::pitch(W),float(1-world),float(worldCount-world));
+            return;
+        }
+        if(page!=Page::Days)return;
         if(!dragging&&hypot(mx-downX,my-downY)<8)return;
         if(!dragging){dragX=cameraX;dragY=cameraY;}
         dragging=true;panAt=-1;
@@ -107,6 +151,12 @@ struct Front:Game {
     void dropMap(bool cancel=false){
         if(!mapHeld)return;
         bool moved=dragging;dragging=mapHeld=false;
+        if(page==Page::Worlds){
+            if(cancel)selector.drag=0;
+            else if(moved)focusWorld(int(round(world+selector.drag)));
+            else click();
+            return;
+        }
         if(page!=Page::Days)return;
         if(moved)focusMap(focusDay,true);
         else if(!cancel)click();
@@ -125,10 +175,9 @@ struct Front:Game {
         if(panAt<0){cameraX=centerX-pos.c;cameraY=centerY-pos.r;}
     }
     void enterMap(){
-        spread=world/4;
         if(scenery.id!=world)scenery.load(world,elapsed,*this);
         newWin=firstClear&&page==Page::Won&&stage().wi==world?stage().id:"";
-        unlockAt=elapsed;bossAt=-1;
+        unlockAt=elapsed;bossAt=-1;dangerFrame=-1;hologramClip.clear();
         int first=firstStop(),pending=nextStop(world);
         if(pending>=first&&pending<=lastStop()&&itinerary[pending].stage>=0)first=pending;
         else for(int i=first;i<=lastStop();++i)
@@ -147,10 +196,17 @@ struct Front:Game {
         }
     }
     void turn(int dir){
+        if(page==Page::Chooser&&pan==Pan::Picking){
+            seedFocus=-1;
+            seedScroll=clamp(seedScroll+dir*seedPitch,0.f,seedLimit());return;
+        }
         if(page==Page::Zone){zoneScroll(dir);return;}
         if(packetPage>=0){packetPage=clamp(packetPage+dir,0,lastPacketPage());return;}
         if(mapHeld)return;
-        if(page==Page::Worlds)spread=(spread+dir+3)%3;
+        if(page==Page::Worlds){
+            if(!selector.preview)focusWorld(1+(world-1+dir+worldCount)%worldCount);
+            return;
+        }
         else if(page==Page::Days){
             int i=focusDay+dir;
             if(i<firstStop()||i>lastStop())return;
@@ -158,32 +214,22 @@ struct Front:Game {
         }else return;
         audio.play("click");
     }
+    int worldUnderCursor(){
+        if(WorldSelect::info(mx,my))return -2;
+        float pos=selector.position(elapsed),pitch=WorldSelect::pitch(W);
+        int id=int(round(pos+(mx-683)/pitch));
+        if(id<1||id>worldCount)return -1;
+        float x=(id-pos)*pitch,scale=max(.4f,.9f-max(0.f,abs(x)-12.8f)/(.75f*W));
+        return abs(mx-683-x)<min(.49f*pitch,162*scale)&&abs(my-398)<272*scale?id:-1;
+    }
+    void focusWorld(int id){
+        if(id!=world)audio.play("worldPage");
+        world=id;selector.select(world,elapsed);
+    }
     void worldScreen(){
-        worldBar(L"Worlds");
-        text(player,1003,13,342,50,25);
-        for(int j=0;j<4;j++){
-            int id=spread*4+j,cleared=0,count=daysPerWorld[id];
-            string art;
-            for(auto& s:stages)if(s.wi==id){cleared+=int(done.count(s.id));art=id==11?"modern":s.world;}
-            float x=210+j*315;
-            bool hot=inside(x-150,84,300,568);
-            float y=143+float(sin(elapsed*1.65+j*1.5)*7)-(hot?11:0);
-            if(hot){
-                pic("glow",x-206,84,412,442,.70f);
-                pose("ring/idle",elapsed,x,y+149,.83f);
-            }
-            text(worlds[id],x-157,78,314,67,33,hot?0xffffff:0xffedb5);
-            pic(id?"map"+art:"home",x-148,y,296,445);
-            strip("counter",x-86,611,172,49);
-            pic("star",x-103,603,65,64);
-            text(to_wstring(cleared)+L" / "+to_wstring(count)+(id==7?L" nights":count==1?L" day":L" days"),x-48,610,130,50,id==7?22:24);
-        }
-        pic("prev",478,677,76,74);
-        pic("next",812,677,76,74);
-        for(int j=0;j<3;j++){
-            float x=636+j*47;
-            pic(j==spread?"dotOn":"dots",x-13.5f,700.5f,27,27);
-        }
+        Universe scene{*this,selector,done,elapsed,W,1,world,worldUnderCursor(),-1};
+        scene.draw();scene.header(player,-1,host.wallet.balance);
+        if(!selector.preview)btn(982,13,192,51,L"Lawn practice","green",20);
     }
     float dayX(int i)const{return world?itinerary[i].pos.c+cameraX:243.f+220*i;}
     float dayY(int i)const{return world?itinerary[i].pos.r+cameraY:417.f-43*(i%2);}
@@ -221,14 +267,14 @@ struct Front:Game {
                 if(!earned&&world==2)continue;
                 double age=elapsed-unlockAt;
                 bool opening=earned&&newWin==d.parent&&age<duration(key+"/unlocked_animation");
+                if(opening)dangerSound(age);
                 pose(key+(opening?"/unlocked_animation":earned?"/unlocked_idle":"/locked_idle"),
                      opening?age:elapsed,x,y,.85f);
             }else{
                 float bob=float(4*sin(elapsed*2.5+d.x*.07));
                 disk(x,y+4,36,10,0x23132d,.40f);
                 if(key.starts_with("seed")){
-                    pic("ready",x-45,y-54+bob,90,57);
-                    pic(key,x-40,y-52+bob,75,51);
+                    packetFace(*this,key,x-45,y-54+bob,90.f/119);
                 }else if(key=="gift")pose(earned?"gift/open_idle":"gift/idle",elapsed,x,y-31+bob,.78f);
                 else pic(key,x-44,y-75+bob,88,82);
             }
@@ -262,10 +308,14 @@ struct Front:Game {
                         time-=duration(id);
                     }
                 }
+                hologramSound(clip,time);
                 pose(clip,time,x,y-44,.65f);
             }
         }
-        if(!showingBoss)bossAt=-1;
+        if(!showingBoss&&bossAt>=0){
+            if(hologramClip!="hologram/open"||hologramFrame>=1)audio.play("Play_UI_Map_Zomboss_Hologram_Off");
+            bossAt=-1;hologramClip.clear();
+        }
         for(int i=first;i<=last;++i){
             auto& day=itinerary[i];
             bool won=done.count(day.id)>0,locked=!unlocked(i,pending);wins+=won;
@@ -326,11 +376,11 @@ struct Front:Game {
                 text(required.stage<0?target+L" in preview":L"Clear "+target,515,707,336,32,19);
             }
         }
-        if(world&&!pinatas.empty())btn(1042,672,286,70,L"Seed packets","purple",26);
+        if(world)btn(1042,672,286,70,L"World stamps","purple",26);
         if(packetPage>=0)packetScreen();
     }
     void menu(){
-        backdrop();
+        if(page!=Page::Worlds)backdrop();
         if(page==Page::Title){
             auto& t=tiles[images.at("opening")];
             float h=W*t.h/t.w;
@@ -357,7 +407,7 @@ struct Front:Game {
             if(news+1<std::size(updates))btn(926,624,179,62,L"Older","purple");
         }else if(page==Page::Worlds)worldScreen();
         else dayScreen();
-        if(page!=Page::Title&&packetPage<0)pic("return",21,9,84,76);
+        if(page!=Page::Title&&page!=Page::Worlds&&packetPage<0)pic("return",21,9,84,76);
     }
     void surf(float line,double sceneTime){
         // Use overlapping animated water cells to form the scalloped shoreline.
@@ -449,7 +499,13 @@ struct Front:Game {
             box(cx(col())-41,topY,82,480,0xffffff,0,.2f);box(leftX,cy(lane())-48,738,96,0xffffff,0,.2f);
         }
     }
-    static int previewMask(int k){return k>=84?-29:k==76?-7:k==61?1:0;}
+    static int previewMask(int k){return k>=84?-29:k==76?-7:k==61?1:k==11?-3:0;}
+    // The intro grows around the stone. Only the following chew moves it,
+    // 80 lawn units over EatTime, independent of the repeating PAM frames.
+    static float graveSink(double chewTime){
+        return float(80*rh/76.0*clamp(chewTime/graveEatTime,0.,1.));
+    }
+    static float graveSoil(float y){return y+plantBase+float(graveOffsetY*rh/76);}
     void drawFoodGlow(const Plant& p,float x,float y){
         // The loop follows the powered plant, including carts, pulls and tosses.
         if(p.foodAt<0)return;
@@ -467,8 +523,8 @@ struct Front:Game {
         // A loose spark or the end of a throwing arm must not resize the body.
         constexpr float pitch=60;
         float size=float(framing.scale*pitch/cw);
-        float x=float(292-framing.x*pitch),y=float(646+framing.y*pitch);
-        pic("glow",226,575,132,132,.53f);
+        float x=float(267-framing.x*pitch),y=float(243+framing.y*pitch);
+        pic("glow",182,156,170,170,.53f);
         if(k!=15&&k!=75)lawnShadow(seeds[k].art,x,y,size);
         lawnPose(seeds[k].art,plant.key(),elapsed,x,y,size,previewMask(k));
     }
@@ -534,14 +590,14 @@ struct Front:Game {
                     pose(g.age<intro?"lostTent/intro":"lostTent/idle",g.age,cx(g.c),y+42,1,state);continue;
                 }
                 if(world==4){pose("iceWall/idle",age,cx(g.c),y-18,.77f,iceDamage(g.hp));continue;}
-                if(world==7){
-                    string id=g.kind==1?"sunStone/":g.kind==2?"leafStone/":"darkStone/";
-                    int d=clamp(int(5*(1-g.hp/(g.kind==3?timedHP:darkGraveHP))),0,4);
-                    pose(id+(d?"damage"+to_string(d):"undamaged"),age,cx(g.c),y+43);continue;
-                }
-                auto id=world==1?"tomb/":"grave/";
-                int d=g.damageStage();
-                pose(id+(d?"damage"+to_string(d):"undamaged"),0,cx(g.c),y+43);
+                string id=world==7?(g.kind==1?"sunStone/":g.kind==2?"leafStone/":"darkStone/"):
+                    world==1?"tomb/":"grave/";
+                int d=world==7?clamp(int(5*(1-g.hp/(g.kind==3?timedHP:darkGraveHP))),0,4):g.damageStage();
+                auto p=at(g.c,r);
+                float sink=p&&p->k==11&&!p->wizard&&p->anim=="attack1"?graveSink(p->time):0.f;
+                if(sink>0)rt->PushAxisAlignedClip(D2D1::RectF(0,0,W,graveSoil(y)),D2D1_ANTIALIAS_MODE_ALIASED);
+                pose(id+(d?"damage"+to_string(d):"undamaged"),world==7?age:0,cx(g.c),y+43+sink);
+                if(sink>0)rt->PopAxisAlignedClip();
             }
             if(mower[r]<1400&&!cannons)pose("mower"+stage().world+(mower[r]==371?"/idle":"/attack"),
                 mower[r]==371?age:(mower[r]-372)/540.,mower[r],y+36);
@@ -600,7 +656,13 @@ struct Front:Game {
                 if(p.k>=60&&(p.anim.empty()||p.anim.starts_with("down_idle")))t=fmod(t,duration(id));
                 float alpha=p.drown?float(max(0.,1-p.drown/duration("drown/animation"))):p.revived?float(min(1.,p.age/carrotFade)):1.f;
                 if(p.k>=84)armor=todayArmor(p,x,y);
-                lawnPose(seeds[p.k].art,id,t,x,y+plantBase,1,armor,alpha);
+                if(p.k==11&&p.anim=="attack1"){
+                    float soil=y+plantBase;
+                    rt->PushAxisAlignedClip(D2D1::RectF(0,0,W,soil),D2D1_ANTIALIAS_MODE_ALIASED);
+                    lawnPose(seeds[p.k].art,id,t,x,soil+graveSink(t),1,1,alpha);
+                    rt->PopAxisAlignedClip();
+                    lawnPose(seeds[p.k].art,id,t,x,soil,1,2,alpha);
+                }else lawnPose(seeds[p.k].art,id,t,x,y+plantBase,1,armor,alpha);
                 drawFoodGlow(p,x,y);
                 if(p.k==20&&cannons&&p.cool>0){
                     float ready=float(clamp(1-p.cool/seeds[p.k].lo,0.,1.));
@@ -808,7 +870,12 @@ struct Front:Game {
         }
         for(auto& e:effects)if(e.age>=0&&!e.behind()){
             if(e.actor)lawnPose(*e.actor,e.id,e.age,e.x,e.y);
-            else if(e.id=="pepperSmall/animation"){
+            else if(e.id.starts_with("busterDirt/")){
+                // Fade the exact soil layer at its original pivot, including
+                // the short idle lead before gravebuster_dirt_fade.
+                double left=(e.lifetime>0?e.lifetime:duration(e.id))-e.age;
+                lawnPose(seeds[11].art,"gravebuster/attack1",0,e.x,graveSoil(e.y),1,2,float(clamp(left/graveDirtFade,0.,1.)));
+            }else if(e.id=="pepperSmall/animation"){
                 double f=e.age/e.lifetime;
                 pose(e.id,e.age,e.x+f*e.dx,e.y-4*f*(1-f)*rh*.55,.6f);
             }else if(e.id=="flickPower/animation"){
@@ -924,7 +991,13 @@ struct Front:Game {
         }
         text(points,x-152,y,304,42,tier<0?26:31,tier<0?0xffec7e:tint[tier]);
     }
-    float packetX()const{return stage().belt?(127-packetWidth())*.5f:5.f;}
+    void packetCost(int k,float x,float y,bool chosen,bool enough=true){
+        bool premium=packetArt.at("seed"+seeds[k].id).premium;
+        const char* tab=chosen?"chosenPrice":premium?"premiumPrice":"price";
+        pic(tab,x+64,y+33,50.5f,!chosen&&premium?36.f:35.5f);
+        text(to_wstring(int(cost(k))),x+24,y+18,88,50,18,enough?0xffffff:0xff0000,true,false,true);
+    }
+    float packetX()const{return stage().belt?(127-packetWidth())*.5f:16.f;}
     int packetAt()const{
         if(stage().belt&&my>=beltBottom)return -1;
         for(int j=0;j<int(deck.size());++j)
@@ -948,32 +1021,28 @@ struct Front:Game {
             auto save=screen;
             float s=h/75;
             rt->SetTransform(D2D1::Matrix3x2F::Scale(s,s)*D2D1::Matrix3x2F::Translation(x,y)*save);
-            pic(chosen?"chosen":enough?"ready":"packet",0,0,119,75);
-            pic("seed"+seeds[k].id,8,3,94,66);
+            packetFace(*this,"seed"+seeds[k].id,0,0,1,chosen);
             if(belt&&boostedPacket(k))pic("leafOn",84,39,32,32);
-            if(!enough)box(2,1,115,72,0x0b1020,4,.55f);
+            if(!enough)pic("recharging",1,1,115,71.5f,.5f);
             if(!belt&&cooldown[j]>0){
                 float part=float(min(1.,cooldown[j]/max(.01,stage().mult*seeds[k].recharge)));
-                rt->PushAxisAlignedClip(D2D1::RectF(0,0,119,1+72*part),D2D1_ANTIALIAS_MODE_ALIASED);
-                pic("recharging",2,1,115,72,.62f);
+                rt->PushAxisAlignedClip(D2D1::RectF(0,0,119,1+71.5f*part),D2D1_ANTIALIAS_MODE_ALIASED);
+                pic("recharging",1,1,115,71.5f,.62f);
                 rt->PopAxisAlignedClip();
             }
             if(!belt){
                 if(match){
                     box(66,49,51,24,0xfff6d9,5);
                     text(to_wstring(int(cost(k))),66,48,51,25,17,enough?0x2b1a0a:0xae1e1d,false);
-                }else{
-                    pic(chosen?"chosenPrice":"price",67,38,51,36);
-                    text(to_wstring(int(cost(k))),75,47,44,30,18,enough?0x2b1a0a:0xae1e1d,false);
-                }
+                }else packetCost(k,0,0,chosen,enough);
             }
-            box(2,3,23,23,0x142a31,6,.88f);text(to_wstring(j+1),2,2,23,24,17);
-            if(chosen||hot)pic("selection",-3,-2,124,79,chosen?1:.73f);
+            box(2,2,18,19,0x142a31,4,.85f);text(to_wstring(j+1),2,1,18,20,14);
+            if(chosen||hot)pic("selection",-2,-3,123.5f,78.5f,chosen?1:.73f);
             rt->SetTransform(save);
         }
         if(belt)rt->PopAxisAlignedClip();
         if(hover>=0){
-            float y=min(beltBottom-50,packetY(hover)+(h-50)/2),x=belt?144.f:w+14;
+            float y=min(beltBottom-50,packetY(hover)+(h-50)/2),x=belt?144.f:packetX()+w+9;
             strip("bank",x,y,214,50);text(names[deck[hover]],x+1,y,212,50,23);
         }
     }
@@ -1004,6 +1073,29 @@ struct Front:Game {
         box(5,728,27,28,0x0a1d26,6,.84f);
         text(L"E",5,728,27,28,19);
     }
+    // NPC_Common's text area is fixed. Fit long lines once when the speaker
+    // changes, keeping the continue prompt clear even with the wide Pico font.
+    ComPtr<IDWriteTextLayout> lineLayout;
+    wstring lastLine;
+    bool lastPenny=false;
+    IDWriteTextLayout* speechLayout(const wchar_t* words,bool penny){
+        if(lineLayout&&lastPenny==penny&&lastLine==words)return lineLayout.Get();
+        lastLine=words;lastPenny=penny;
+        ComPtr<IDWriteTextFormat> fmt;
+        float px=penny?24.f:30.f;
+        check(dw->CreateTextFormat(!garden?L"Segoe UI":penny?L"Pico12":L"BrianneTod",garden.Get(),
+            DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,px,L"en-us",&fmt));
+        fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        check(dw->CreateTextLayout(words,UINT(lastLine.size()),fmt.Get(),331,179,lineLayout.ReleaseAndGetAddressOf()));
+        DWRITE_TEXT_METRICS m{};
+        for(;;){
+            check(lineLayout->GetMetrics(&m));
+            if((m.height<=156&&m.width<=331)||px<=14)break;
+            check(lineLayout->SetFontSize(--px,{0,UINT(lastLine.size())}));
+        }
+        return lineLayout.Get();
+    }
     void drawStory(){
         bool penny=story->speaker==1,zomboss=story->speaker==2;
         box(0,0,1366,768,0x080f1b,0,.24f);
@@ -1011,6 +1103,14 @@ struct Front:Game {
             frame("paper",189,27,988,210,43);
             text(story->words,262,42,673,136,32,0x352643,false);
             text(L"Click to continue",304,174,571,40,18,0x6b604f,false);
+        }else{
+            // 13.6.3 NPC speech bounds in the 768-high viewport.
+            float bx=penny?W-236-359:236;
+            if(penny)rt->SetTransform(D2D1::Matrix3x2F::Scale(-1.f,1.f,D2D1::Point2F(bx+179.5f,180))*screen);
+            pic("narrBubble",bx,180,359,234);rt->SetTransform(screen);
+            brush->SetColor(D2D1::ColorF(0x2b231a));
+            rt->DrawTextLayout({bx+16,180},speechLayout(story->words,penny),brush.Get());
+            text(L"Click to continue",bx,351,359,34,18,0x392f24,false);
         }
         for(int i=0;i<3;++i){
             int bit=1<<i;
@@ -1032,14 +1132,7 @@ struct Front:Game {
                 }
             }
             if(i==2)pose(action,time,1060,239);
-            else pose(action,time,i?1132:202,i?664:765);
-        }
-        if(!zomboss){
-            float bx=penny?661:292,by=penny?39:16;
-            if(penny)rt->SetTransform(D2D1::Matrix3x2F::Scale(-1.f,1.f,D2D1::Point2F(bx+251,by))*screen);
-            pic("narrBubble",bx,by,502,328);rt->SetTransform(screen);
-            text(story->words,bx+26,by+11,450,223,wcslen(story->words)>80?25:30,0x24201d,false);
-            text(L"Click to continue",bx+51,by+222,400,44,18,0x6b604f,false);
+            else pose(action,time,i?W:0,H);
         }
         if(page==Page::Play)pic("pause",1284,8,72,72);
         bool next=lesson==Lesson::Next;
@@ -1446,32 +1539,51 @@ struct Front:Game {
     }
     // One shared packet layout for hit tests and drawing. Order in the tray
     // also determines keyboard slots on the lawn.
-    int columns()const{return available.size()>70?11:available.size()>54?10:available.size()>48?9:available.size()>42?8:available.size()>30?7:available.size()>20?6:5;}
-    float packetScale()const{return columns()>=8?5.92f/columns():available.size()>30?.85f:1.f;}
-    float seedX(int i)const{return columns()>=8?193.f+744.f*(i%columns())/columns():available.size()>30?192.f+106*(i%7):available.size()>20?192.f+124*(i%6):244.f+131*(i%5);}
-    float seedY(int i)const{return columns()>=8?184.f+(columns()>=10?54:62)*(i/columns()):available.size()>30?167.f+67*(i/7):available.size()>24?167.f+79*(i/6):191.f+98*(i/(available.size()>20?6:5));}
-    static float slotY(int j){return 133.f+81*j;}
+    static constexpr int columns(){return 5;}
+    static constexpr float seedTop=344,seedHeight=394,seedPitch=88;
+    static float seedX(int i){return 173.f+132*(i%columns());}
+    float seedY(int i)const{return seedTop+13+seedPitch*(i/columns())-seedScroll;}
+    static float slotY(int j){return 98.f+75*j;}
+    float seedLimit()const{return max(0.f,13+seedPitch*((int(available.size())+4)/5)-seedHeight);}
+    void showSeed(int i){
+        if(i<0)return;
+        float y=seedY(i);
+        seedScroll=clamp(seedScroll+y-clamp(y,seedTop+13,seedTop+seedHeight-88),0.f,seedLimit());
+    }
     int hoveredSeed()const{
-        for(int j=0;j<int(deck.size());++j)if(inside(38,slotY(j),119,75))return deck[j];
-        for(int i=0;i<int(available.size());++i)
-            if(inside(seedX(i),seedY(i),119*packetScale(),75*packetScale()))return available[i];
+        for(int j=0;j<int(deck.size());++j)if(inside(16,slotY(j),119,75))return deck[j];
+        if(inside(158,seedTop,678,seedHeight))
+            for(int i=0;i<int(available.size());++i)
+                if(inside(seedX(i),seedY(i),119,75))return available[i];
         return -1;
     }
-    void drawChoice(int k,float x,float y,bool chosen,float scale=1){
-        bool hot=inside(x,y,119*scale,75*scale);
-        if(scale!=1)rt->SetTransform(D2D1::Matrix3x2F::Scale(scale,scale,D2D1::Point2F(x,y))*screen);
-        pic(chosen?"chosen":"ready",x,y,119,75);
-        pic("seed"+seeds[k].id,x+8,y+3,94,66);
-        pic(chosen?"chosenPrice":"price",x+67,y+38,51,36);
-        text(to_wstring(int(cost(k))),x+75,y+47,44,30,18,0x301800,false);
+    bool seedHeld=false,seedDragged=false;
+    float pressY=0,pressScroll=0;
+    bool holdSeeds(){
+        if(page!=Page::Chooser||pan!=Pan::Picking||seedLimit()==0||!inside(158,seedTop,678,seedHeight))return false;
+        pressY=float(my);pressScroll=seedScroll;seedHeld=true;seedDragged=false;return true;
+    }
+    void slideSeeds(bool release){
+        if(page!=Page::Chooser||pan!=Pan::Picking){seedHeld=false;return;}
+        float shift=pressY-float(my);
+        if(abs(shift)>5)seedDragged=true;
+        if(seedDragged)seedScroll=clamp(pressScroll+shift,0.f,seedLimit());
+        if(release){
+            seedHeld=false;
+            if(!seedDragged&&inside(158,seedTop,678,seedHeight))pickSeed(hoveredSeed());
+        }
+    }
+    void drawChoice(int k,float x,float y,bool chosen){
+        bool hot=inside(x,y,119,75)&&(x<158||inside(158,seedTop,678,seedHeight));
+        packetFace(*this,"seed"+seeds[k].id,x,y,1,chosen);
+        packetCost(k,x,y,chosen);
         if(chosen){
             box(x+2,y+2,115,71,0x0b190d,6,.46f);
             int order=1+int(find(deck.begin(),deck.end(),k)-deck.begin());
             disk(x+19,y+18,16,16,0x235512);disk(x+19,y+18,13,13,0x69b321);
             text(to_wstring(order),x+3,y+1,32,33,19);
         }
-        if(hot)pic("selection",x-3,y-2,124,79);
-        if(scale!=1)rt->SetTransform(screen);
+        if(hot)pic("selection",x-2,y-3,123.5f,78.5f);
     }
     // Board endpoints are derived from the landscape strips and viewport.
     // Measure in lawn coordinates, then apply the same scale to every actor.
@@ -1511,66 +1623,85 @@ struct Front:Game {
             }
         }
         screen=ui;rt->SetTransform(ui);
-        if(pan==Pan::Out||pan==Pan::Frame||pan==Pan::Wait||pan==Pan::Back)return;
+        if(pan==Pan::Out||pan==Pan::Frame){
+            // Upload a pair of tray textures per street frame. A skipped pan
+            // still uses the normal on-demand path, with no delay to input.
+            static constexpr const char* tray[]={"border","chooserBack","chooserTop","chooserBottom",
+                "packet","ready","price","bank","sun","brown","viewStreet"};
+            if(stage().choose)for(int j=0;j<2&&trayUpload<std::size(tray)+available.size();++j){
+                size_t i=trayUpload++;
+                auto image=images.find(i<std::size(tray)?string(tray[i]):"seed"+seeds[available[i-std::size(tray)]].id);
+                if(image!=images.end())texture(image->second);
+            }
+            return;
+        }
+        if(pan==Pan::Wait||pan==Pan::Back)return;
         if(pan!=Pan::Inspect){
             double slide=pan==Pan::Picking?0:pan==Pan::Rise?1-panTime/.3:
                 pan==Pan::Show?(1.5-panTime)/.3:panTime/.3;
             if(slide<1){
-                screen=D2D1::Matrix3x2F::Translation(0,H*float(max(0.,slide)))*ui;
-                rt->SetTransform(screen);chooser();screen=ui;rt->SetTransform(ui);
+                float offset=H*float(max(0.,slide));
+                screen=D2D1::Matrix3x2F::Translation(0,offset)*ui;
+                rt->SetTransform(screen);chooser(offset);screen=ui;rt->SetTransform(ui);
             }
         }
         if(pan==Pan::Picking||pan==Pan::Inspect){
-            pic("return",21,9,84,76);
-            pic(viewHeld?"viewStreetDown":"viewStreet",1288,8,70,70);
-            pose((eyeTime<0?"streetEye/idle":"streetEye/eyemove")+to_string(eye),max(0.,eyeTime),1323,viewHeld?74:70);
+            pic("return",1280,6,84,76);
+            pic(viewHeld?"viewStreetDown":"viewStreet",1286,90,70,70);
+            pose((eyeTime<0?"streetEye/idle":"streetEye/eyemove")+to_string(eye),max(0.,eyeTime),1321,viewHeld?156:152);
         }
     }
-    void chooser(){
+    void chooser(float offset){
         worldBar(battleName());
-        strip("bank",1075,16,174,55);pic("sun",1056,1,82,82);
-        text(to_wstring(sun),1130,15,105,55,31);
+        strip("bank",44,10,120,55);pic("sun",10,2,69,69);
+        text(to_wstring(sun),74,10,86,55,28);
         int slots=traySize(),hover=seedFocus<0?hoveredSeed():available[seedFocus];
-        box(26,116,143,slots*81+54,0x1d160e,18,.88f);
+        box(6,90,139,slots*75+46,0x1d160e,13,.88f);
         for(int j=0;j<slots;++j){
             float y=slotY(j);
-            if(j<int(deck.size()))drawChoice(deck[j],38,y,false);
+            if(j<int(deck.size()))drawChoice(deck[j],16,y,false);
             else{
-                pic("packet",38,y,119,75,.51f);
-                text(to_wstring(j+1),38,y,119,75,26,0xffecbf);
+                pic("packet",16,y,119,75,.51f);
+                text(to_wstring(j+1),16,y,119,75,26,0xffecbf);
             }
         }
-        text(to_wstring(deck.size())+L" / "+to_wstring(slots),28,slotY(slots)-4,139,36,23);
-        panel(180,78,765,661);
-        text(L"CHOOSE YOUR PLANTS",236,97,653,61,38,0xffea9d);
-        frame("chooserBack",193,161,739,403,16);
-        pic("chooserTop",200,161,725,18,1,false);
-        pic("chooserBottom",200,546,725,18,1,false);
+        text(to_wstring(deck.size())+L" / "+to_wstring(slots),6,slotY(slots),139,36,23);
+        panel(134,72,716,691);
+        frame("well",157,91,669,240,16);
+        frame("chooserBack",156,337,676,406,16);
+        rt->PushAxisAlignedClip(D2D1::RectF(158,seedTop,836,seedTop+seedHeight),D2D1_ANTIALIAS_MODE_ALIASED);
         for(int i=0;i<int(available.size());++i){
+            float y=seedY(i);
+            if(y+80<seedTop)continue;
+            if(y-3>=seedTop+seedHeight||y+offset-3>=H)break;
             int k=available[i];
-            if(seedFocus==i)box(seedX(i)-3,seedY(i)-3,119*packetScale()+6,75*packetScale()+6,0xffe477,7);
-            drawChoice(k,seedX(i),seedY(i),find(deck.begin(),deck.end(),k)!=deck.end(),packetScale());
+            if(seedFocus==i)box(seedX(i)-3,y-3,125,81,0xffe477,7);
+            drawChoice(k,seedX(i),y,find(deck.begin(),deck.end(),k)!=deck.end());
         }
+        rt->PopAxisAlignedClip();
+        if(seedScroll>0)pic("chooserTop",158,seedTop,672,18,min(1.f,seedScroll/18),false);
+        if(seedScroll<seedLimit())pic("chooserBottom",158,seedTop+seedHeight-18,672,18,min(1.f,(seedLimit()-seedScroll)/18),false);
         if(hover<0&&!deck.empty())hover=deck.back();
         bool full=int(deck.size())==slots;
         wstring hint=full?L"Click a seed to change your lineup":deck.empty()?L"Pick "+to_wstring(slots)+L" plants":
             L"Pick "+to_wstring(slots-deck.size())+(slots-deck.size()==1?L" more plant":L" more plants");
         if(world==7&&stage().sunGoal&&find(deck.begin(),deck.end(),47)==deck.end())
             hint=L"Bring Sun Bean to produce 5,000 sun.";
-        text(hint,226,567,665,48,25,0xffe4ba);
-        if(full)btn(403,618,316,76,L"LET'S ROCK!","green",34);
-        else{strip("brown",403,618,316,76);text(L"LET'S ROCK!",403,615,316,76,34,0xcdb7a2);}
-        text(L"WASD or arrows to move     Space to pick     Backspace to undo     Enter to start",198,688,730,34,18,0xffe4ba);
+        text(hint,370,202,447,61,22,0xffe4ba);
+        if(full)btn(174,10,179,65,L"LET'S ROCK!","purple",24);
+        else{strip("brown",174,10,179,65);text(L"LET'S ROCK!",174,7,179,65,24,0xcdb7a2);}
+        if(hover<0&&!available.empty())hover=available.front();
+        text(L"Space to pick    Backspace to undo    Enter to start",365,259,454,48,16,0xffe4ba);
         if(hover>=0){
             plantPortrait(hover);
-            text(names[hover],710,607,205,49,23,0xffe699);
+            text(names[hover],169,97,644,60,35,0xffe699);
             auto& pool=available;
             int n=int(find(pool.begin(),pool.end(),hover)-pool.begin());
             auto key=n<10?L"Key "+to_wstring((n+1)%10):L"Space to pick";
             int tenths=int(round(seeds[hover].recharge*stage().mult*10));
             auto wait=to_wstring(tenths/10)+(tenths%10?L"."+to_wstring(tenths%10):L"");
             if(hover>=5&&(!*unlockDay[hover]||!done.contains(unlockDay[hover])))key=L"On loan";
-            text(key+L"  "+wait+L"s",718,651,195,38,20);
+            text(key+L"   "+wait+L"s recharge",374,156,440,45,22);
         }
     }
 #include "modern_zone_ui.h"
@@ -1652,14 +1783,21 @@ struct Front:Game {
         if(rematch&&(p==Page::Days||p==Page::Worlds)){world=stage().wi;rematch=nullptr;}
         if(p==Page::Days)enterMap();
         if(p<=Page::Days)inZone=false;
-        if(p==Page::Worlds)spread=world/4;
+        if(p==Page::Worlds){
+            world=clamp(world,1,worldCount);
+            selector.reset();selector.select(world,elapsed,false);
+        }
+        Page previous=page;
         audio.pause(false);page=p;
-        if(p!=Page::Days||newWin.empty())audio.play("click");
+        if(previous==Page::Worlds&&p==Page::Days)audio.play("worldPress",.155f);
+        else if(!(embedded&&previous==Page::Title&&p==Page::Days)&&(p!=Page::Days||newWin.empty()))audio.play("click");
         if(embedded && p==Page::Days){
             audio.track("");mapAudio(true);
         }else audio.track(p==Page::Title||p==Page::News?"title":"space");
+        if(p==Page::Worlds||p==Page::Days)audio.spaceAmbience(!embedded);
     }
     void escape(){
+        if(page==Page::Worlds&&selector.preview){selector.preview=0;audio.play("click");return;}
         if(page==Page::Zone){zoneKey(VK_ESCAPE);return;}
         if(inZone&&page==Page::Chooser&&pan!=Pan::Inspect){enterZone();return;}
         if(packetPage>=0){packetPage=-1;audio.play("click");return;}
@@ -1674,6 +1812,7 @@ struct Front:Game {
         }
         if(page==Page::Play||page==Page::Paused){pauseGame();return;}
         if(page==Page::Chooser){
+            if((pan==Pan::Picking||pan==Pan::Inspect)&&inside(1280,6,84,76)){escape();return;}
             if(pan==Pan::Inspect){viewStreet();return;}
             go(Page::Days);return;
         }
@@ -1685,7 +1824,9 @@ struct Front:Game {
            j>=0&&j<int(cooldown.size())&&cooldown[j]>0){
             spendFood();cooldown[j]=0;return;
         }
-        if(j>=0&&j<int(deck.size())&&cooldown[j]<=0&&(stage().belt||sun>=cost(deck[j]))){
+        // Selection is independent of recharge. canPlant checks readiness
+        // again at the moment the player clicks a tile.
+        if(j>=0&&j<int(deck.size())&&(selected==j||stage().belt||sun>=cost(deck[j]))){
             if(selected==-3)audio.play("foodDisarm");
             selected=selected==j?-1:j;
             audio.play(selected==j&&deck[j]==18?"Play_SpringBean_Select":"seed");
@@ -1707,6 +1848,16 @@ struct Front:Game {
         int slot=key>='1'&&key<='9'?key-'1':key=='0'?9:-1;
         int dx=(key=='D'||key==VK_RIGHT)-(key=='A'||key==VK_LEFT);
         int dy=(key=='S'||key==VK_DOWN)-(key=='W'||key==VK_UP);
+        if(page==Page::Worlds){
+            if(mapHeld)return;
+            bool enter=key==VK_RETURN||key==VK_SPACE;
+            if(selector.preview){if(enter||key=='I')escape();return;}
+            if(dx||key==VK_NEXT||key==VK_PRIOR||key==VK_TAB)turn(dx?dx:key==VK_PRIOR?-1:1);
+            else if(key==VK_HOME||key==VK_END)focusWorld(key==VK_HOME?1:worldCount);
+            else if(key=='I'){selector.preview=world;audio.play("click");}
+            else if(enter)go(Page::Days);
+            return;
+        }
         if(page==Page::Chooser){
             if((key==VK_TAB||key=='V')&&(pan==Pan::Picking||pan==Pan::Inspect)){audio.play("viewPress");viewStreet();return;}
             if(pan!=Pan::Picking){
@@ -1714,6 +1865,7 @@ struct Front:Game {
                 return;
             }
             int n=int(available.size());
+            if(key==VK_PRIOR||key==VK_NEXT){turn(key==VK_PRIOR?-4:4);return;}
             if(key==VK_RETURN)beginBattle();
             else if(key==VK_BACK&&!deck.empty())pickSeed(deck.back());
             else if(slot>=0&&slot<n){seedFocus=slot;pickSeed(available[slot]);}
@@ -1722,6 +1874,7 @@ struct Front:Game {
                 if(key==VK_SPACE)pickSeed(available[seedFocus]);
                 else seedFocus=clamp(seedFocus+dx+dy*columns(),0,n-1);
             }
+            showSeed(seedFocus);
             return;
         }
         if(page==Page::Won&&story){if(key==VK_RETURN)nextLine();return;}
@@ -1880,24 +2033,25 @@ struct Front:Game {
             return;
         }
         if(page==Page::Days&&packetPage>=0){
-            if(inside(518,617-packetInset(),330,76))escape();
+            if(inside(518,617,330,76))escape();
             else if(inside(167,618,79,73))turn(-1);
             else if(inside(1120,618,79,73))turn(1);
             return;
         }
-        if(page==Page::Days&&world&&!pinatas.empty()&&inside(1042,672,286,70)){showCollection();return;}
+        if(page==Page::Days&&world&&inside(1042,672,286,70)){showCollection();return;}
         if(page==Page::Chooser){
-            if((pan==Pan::Picking||pan==Pan::Inspect)&&inside(1288,8,70,70)){viewStreet();return;}
+            if((pan==Pan::Picking||pan==Pan::Inspect)&&inside(1286,90,70,70)){viewStreet();return;}
+            if((pan==Pan::Picking||pan==Pan::Inspect)&&inside(1280,6,84,76)){escape();return;}
             if(pan==Pan::Inspect){viewStreet();return;}
             if(pan!=Pan::Picking){skipPan();return;}
         }
-        if(page<Page::Play&&page!=Page::Title&&inside(16,5,94,86)){escape();return;}
+        if(page<Page::Play&&page!=Page::Title&&page!=Page::Chooser&&inside(16,5,94,86)){escape();return;}
         switch(page){
         case Page::Title:
             if(inside(582,596,202,74)){
                 int lesson=nextLesson();
                 if(lesson>=0){audio.play("play");start(lesson);}
-                else{world=0;go(Page::Worlds);}
+                else go(Page::Worlds);
             }
             else if(inside(33,28,85,71)){news=0;go(Page::News);}
             else if(inside(1175,28,159,65))audio.toggle();
@@ -1908,11 +2062,19 @@ struct Front:Game {
             if(news&&inside(261,624,179,62))--news;
             if(news+1<std::size(updates)&&inside(926,624,179,62))++news;
             return;
-        case Page::Worlds:
-            if(inside(465,665,110,96))turn(-1);
-            else if(inside(795,665,110,96))turn(1);
-            else for(int j=0;j<4;j++)if(inside(60+j*315,84,300,578)){world=spread*4+j;go(Page::Days);break;}
+        case Page::Worlds:{
+            if(selector.preview){if(WorldSelect::dismiss(mx,my))escape();return;}
+            if(inside(982,13,192,51)){world=0;go(Page::Days);return;}
+            if(inside(399,667,72,75)){turn(-1);return;}
+            if(inside(895,667,72,75)){turn(1);return;}
+            int dot=WorldSelect::dot(mx,my,worldCount);
+            if(dot>=0){focusWorld(dot+1);return;}
+            int id=worldUnderCursor();
+            if(id==-2){selector.preview=world;audio.play("click");}
+            else if(id==world)go(Page::Days);
+            else if(id>0)focusWorld(id);
             return;
+        }
         case Page::Days:
             if(zoneHit()){enterZone();return;}
             if(inside(402,662,100,94))turn(-1);
@@ -1931,7 +2093,7 @@ struct Front:Game {
             }
             return;
         case Page::Chooser:
-            if(inside(403,618,316,76))beginBattle();
+            if(inside(174,10,179,65))beginBattle();
             else pickSeed(hoveredSeed());
             return;
         case Page::Play:{
